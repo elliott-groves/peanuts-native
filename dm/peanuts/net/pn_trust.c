@@ -3,7 +3,8 @@
 // - A connection to an address of the DNS redirect (pn_net.c: Nintendo's hosts sent to Nextendo Network) trusts Nextendo Network's own CA, which Nextendo
 //   publishes for its clients (pn_nextendo_ca.h): its account and NAT-check servers present certificates it issued, with their host names (checked 2026-11-16).
 // - Nextendo's game servers still present a self-signed certificate with no host name (CN=nintendo-private-server; Mario Kart 8 Deluxe's
-//   g2b309e01-lp1.s.n.srv.nintendo.net on both of Nextendo's addresses), which no CA can vouch for. A redirected connection to one of those servers also takes
+//   g2b309e01-lp1.s.n.srv.nintendo.net on both of Nextendo's addresses; Animal Crossing: New Horizons'
+//   api.hac.lp1.acbaa.srv.nintendo.net with a key of its own, checked 2026-11-16), which no CA can vouch for. A redirected connection to one of those servers also takes
 //   it by the key pinned to that server's name (SHA-256 of its SubjectPublicKeyInfo; below, and PN_NEXTENDO_PIN's "host=key" entries, comma-separated):
 //   the key is the identity there, for that host alone. The pin forgives only what a self-signed server cannot avoid (an issuer no CA vouches for, no host
 //   name in it): an expired certificate, or one not valid yet, is refused like any other. Nothing else is accepted on a redirected connection.
@@ -26,6 +27,7 @@
 
 static const struct { const char *host, *key; } g_default_pins[] = {
     {"g2b309e01-lp1.s.n.srv.nintendo.net", "770551f13152f3d55370de6c039d3859cff0d39882f27c6c9fc6cfdb327d74b8"},   // Mario Kart 8 Deluxe's game server: CN=nintendo-private-server, RSA-2048, self-signed (2026-07-13 to 2036-07-10)
+    {"api.hac.lp1.acbaa.srv.nintendo.net", "02baa0f93c8d4f9ccf2791b4cac820e04ae7ca2fd461d73b81619e34ff95b925"},   // Animal Crossing: New Horizons' island services: CN=nintendo-private-server, RSA-2048, self-signed (2026-07-18 to 2036-07-15)
 };
 static const char *const g_android_dirs[] = {"/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts", NULL};
 static const char *const *g_dirs = g_android_dirs;

@@ -26,6 +26,7 @@ public final class OnlineStatus {
      */
     static final String[][] VERIFIED = {
         {"0100152000022000", "4.0.1", "158c0c7399aabd7bf83795c2ef3484c7", "Mario Kart 8 Deluxe"},
+        {"01006F8002326000", "3.0.3", "ff1d1c05670db6021c85b624a710b963", "Animal Crossing: New Horizons"},
     };
     /** A game token with less than this left is not handed to a start (#1195: at least 4 h, else the start is offline) */
     public static final long MIN_TOKEN_MS = 4 * 3600_000L;
