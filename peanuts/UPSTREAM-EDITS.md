@@ -1,5 +1,7 @@
 # Upstream edits — marker status and contribution candidates
 
+- Upstream candidate: `nvnCommandBufferGetCommandMemorySize` returns a size stored when command memory is added, a segment is lent or a lent room's tail goes back, instead of used + free computed at the call, so a thread reading it while another records sees a steady value (`hle_nvn.c`, `nvn_obj.h` `cmd_t.mem_size`, `dm/gfx/tests/t_nvn.c`). Super Smash Bros. Ultimate's sort of command buffers crashed at `main+0x385201c` without it; see docs/reference/nvn-objects.md.
+
 - Upstream candidate: Retro SNVN reader handles zstd records, aligned control sections and 60-byte ADIR entries. Synthetic records cover the changed reader; see docs/reference/shaders.md.
 
 - Upstream candidate: Android combined-handle uniform tables read both texture and sampler pools, retaining the upper sampler bits beyond the fixed 32-entry translation. Separate/raw tables retain the old path. See docs/reference/shaders.md.
