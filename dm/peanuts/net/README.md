@@ -63,9 +63,30 @@ two server addresses: Nextendo's public data for its clients, not its code (none
 
 ## The account (sign-in)
 
-The host takes the signed-in Nextendo account from `PN_NEXTENDO_PID` and `PN_NEXTENDO_TOKEN`, which only the launcher
-writes, from its own sign-in (the next change of this series). Without them online play stays off for the run (a `[RED]`
-line says so), even with `PN_ONLINE=1`.
+The host takes the signed-in Nextendo account from `PN_NEXTENDO_PID` and `PN_NEXTENDO_TOKEN`, which only the launcher writes. Without them
+online play stays off for the run (a `[RED]` line says so), even with `PN_ONLINE=1`.
+
+The launcher's side is `dev.peanuts.online.Nextendo`, with no UI of its own (Play together, contract 2: the frontend builds Settings › Online on it):
+
+- **`status(context, titleId)`** says whether a start of the title can go online, and why not (`OnlineStatus`): no Nextendo application in this
+  build, signed out, the game not verified, verified at another version (the version it needs), the installed build not known yet, the
+  application or the account's access suspended, Discord not linked, or no game token with 4 hours left. It reads only what is stored.
+- **`signIn`** opens nextendo.network in the browser: OAuth 2.0 Authorization Code with PKCE (the password is only ever typed there), a loopback
+  redirect on a free port picked at each sign-in, and the scopes `game.matchmaking identity`: the game token needs the first, the account's name
+  the second. **`signOut`** forgets the account and revokes its refresh token. **`CONSENT`** is the text the frontend shows before the first
+  online start.
+- **`prepare`**, before an online start in the launcher's process: a new game token when the kept one has less than 12 hours left. **`envLines`**
+  gives the start `PN_ONLINE=1` and the account only when `status` is available, so never with less than 4 hours left on the game token: the
+  start is then offline. Only the launcher's process refreshes; the game's process (`:game`) reads what it stored. Every refresh runs under one
+  lock, because each one replaces the refresh token. A 429 is honoured: nothing is asked again before its `Retry-After`.
+
+The refresh token and the game token are kept in the app's own files, encrypted with a key in the Android Keystore, and never logged.
+
+The build carries no Nextendo application of its own; each builder registers one on [nextendo.network/developers](https://nextendo.network/developers)
+(the portal needs a verified e-mail address and a linked Discord account): a **public application (desktop / mobile, PKCE)**, with the redirect
+`http://127.0.0.1/callback` (Nextendo does not compare a loopback redirect's port) and the scopes `game.matchmaking` and `identity`. Then build
+with its public client ID: `./gradlew apk -PnxApp=peanuts -PnxNextendoClientId=nxc_... ...`. A build without one cannot sign in
+(`NO_APPLICATION`).
 
 The id_token (`pn_account.c`) carries the game's installed version in its `tv` claim: the profile's display version for this
 exact main, as `GetDisplayVersion` answers it, and no claim for a build the profile does not know. Nextendo's servers check it
