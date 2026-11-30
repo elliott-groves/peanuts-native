@@ -18,7 +18,7 @@ code is left as the rewriter leaves it; what changes is the system it calls.
 | `pn_net.c` | nifm (the network is up, the phone's address), the SDK's socket calls on Android's sockets, the resolver with Nextendo's DNS redirect, nsd's server names |
 | `pn_ssl.c` | `nn::ssl` and the `nnssl*` C interface on Mbed TLS (`dm/peanuts/third_party/mbedtls`) |
 | `pn_trust.c`, `pn_nextendo_ca.h` | which server certificates a connection trusts (below); Nextendo Network's published root CA |
-| `pn_account.c` | the network service account as the Nextendo account (PID, id_token); the error applet on the host stack |
+| `pn_account.c` | the network service account as the Nextendo account (PID, id_token with the game's installed version in `tv`); the error applet on the host stack |
 | `pn_friends.c` | the friends calls a game makes around online play: they succeed and change nothing |
 | `pn_mbedtls_config.h` | Mbed TLS's threading, for the library and this folder alike |
 
@@ -63,8 +63,13 @@ two server addresses: Nextendo's public data for its clients, not its code (none
 ## The account (sign-in)
 
 The host takes the signed-in Nextendo account from `PN_NEXTENDO_PID` and `PN_NEXTENDO_TOKEN`, which only the launcher
-writes, from its own sign-in (the next change of this series). Without them the account is unavailable, and the game
-stays offline as it does with online play off.
+writes, from its own sign-in (the next change of this series). Without them online play stays off for the run (a `[RED]`
+line says so), even with `PN_ONLINE=1`.
+
+The id_token (`pn_account.c`) carries the game's installed version in its `tv` claim: the profile's display version for this
+exact main, as `GetDisplayVersion` answers it, and no claim for a build the profile does not know. Nextendo's servers check it
+and refuse any version but the one they serve the game at ([integration guide](https://wiki.nextendo.network/integration),
+"Per-game requirements").
 
 ## Settings
 

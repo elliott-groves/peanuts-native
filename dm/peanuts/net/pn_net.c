@@ -53,14 +53,16 @@ int pn_online(void) {
     int x = atomic_load(&v);
     if (x < 0) {
         const char *e = getenv("PN_ONLINE"), *coop = getenv("DM_COOP"), *any = getenv("PN_ONLINE_UNVERIFIED"), *build = dm_main_build();
-        int want = e && e[0] == '1';
+        const char *pid = getenv("PN_NEXTENDO_PID"), *tok = getenv("PN_NEXTENDO_TOKEN");
+        int want = e && e[0] == '1', account = pid && *pid && tok && *tok;   // no account, no online: the launcher sends none without one, and the host does not go on without it
         if (want && !*build) return 0;   // main is not mapped yet: ask again later (symbols are bound once every module is mapped)
         const char *game = want ? verified(build) : NULL;
         int tryit = want && !game && any && any[0] == '1';
         int clash = want && coop && *coop && strcmp(coop, "off") && strcmp(coop, "0");
-        x = want && (game || tryit) && !clash;
+        x = want && account && (game || tryit) && !clash;
         if (atomic_exchange(&v, x) < 0) {   // the first caller logs
-            if (clash) LOG("[RED] online: PN_ONLINE=1 and DM_COOP are both set; they replace the same socket calls, so online play stays off for this run (local wireless over IP is on)");
+            if (want && !account) LOG("[RED] online: PN_ONLINE=1 without a Nextendo account (PN_NEXTENDO_PID, PN_NEXTENDO_TOKEN): online play stays off for this run");
+            else if (clash) LOG("[RED] online: PN_ONLINE=1 and DM_COOP are both set; they replace the same socket calls, so online play stays off for this run (local wireless over IP is on)");
             else if (want && !game && !tryit) LOG("[RED] online: PN_ONLINE=1, but online play is not verified for this game's build (main %s), so it stays offline (PN_ONLINE_UNVERIFIED=1 tries it)", build);
             else if (tryit) LOG("[RED] online: PN_ONLINE_UNVERIFIED=1: online play for a build it is not verified on (main %s)", build);
             else if (x) LOG("online: PN_ONLINE=1 for %s: the network hooks of dm/peanuts/net replace upstream's offline ones", game);
