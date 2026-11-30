@@ -132,11 +132,12 @@ static Result tls_setup(conn_t *c) {
     int r = mbedtls_ssl_config_defaults(&c->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
     if (r) { tls_err(c, "config", r); return R_INTERNAL; }
     char red[128]; const char *rp = redirected_for(c); if (rp) snprintf(red, sizeof red, "%s", rp);
+    const char *sni = server_name(c, rp ? red : NULL);
     c->trust.redirected = rp != NULL;
+    snprintf(c->trust.host, sizeof c->trust.host, "%s", sni ? sni : "");   // a pinned key counts for this host alone (pn_trust.c)
     pn_trust_conf(&c->conf, &c->trust);
     mbedtls_ssl_conf_rng(&c->conf, pn_random, NULL);
     if ((r = mbedtls_ssl_setup(&c->ssl, &c->conf))) { tls_err(c, "setup", r); return R_INTERNAL; }
-    const char *sni = server_name(c, rp ? red : NULL);
     if (sni && (r = mbedtls_ssl_set_hostname(&c->ssl, sni))) { tls_err(c, "server name", r); return R_INTERNAL; }
     if (sni && sni != c->host) snprintf(c->host, sizeof c->host, "%s", sni);
     mbedtls_ssl_set_bio(&c->ssl, c, bio_send, bio_recv, NULL);

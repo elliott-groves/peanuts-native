@@ -39,11 +39,14 @@ Nextendo's. `PN_NEXTENDO_SERVER` and `PN_NEXTENDO_NAT` replace them.
 Every TLS connection verifies the server's certificate, with its host name (`pn_trust.c`):
 
 - **A connection to an address of the redirect** trusts Nextendo Network's root CA (`pn_nextendo_ca.h`: `romfs/sd/rootCA.pem` of
-  Prelude-Nextendo, the certificate Nextendo publishes for its clients). Its account, `znc` and NAT-check servers present
-  certificates that CA issued for their names. Nextendo's game servers still present one self-signed certificate with no host
-  name (`CN=nintendo-private-server`; Mario Kart 8 Deluxe's `g2b309e01-lp1.s.n.srv.nintendo.net`, on both addresses), which a
-  redirected connection alone takes by its pinned public key (SHA-256 of the SubjectPublicKeyInfo, `770551f1…74b8`; more with
-  `PN_NEXTENDO_PIN`). Nothing else is accepted there: another self-signed key, a wrong name or an expired certificate fails.
+  Prelude-Nextendo, the certificate Nextendo publishes for its clients; SHA-256 fingerprint `A6:54:C0:EF:…:C6:6D:49`, as Nextendo's
+  [integration guide](https://wiki.nextendo.network/integration) lists `nextendo-network-ca.pem`). Its account, `znc` and NAT-check servers
+  present certificates that CA issued for their names. Nextendo's game servers still present a self-signed certificate with no host
+  name (`CN=nintendo-private-server`; Mario Kart 8 Deluxe's `g2b309e01-lp1.s.n.srv.nintendo.net`, on both addresses), under none of the
+  guide's roots. A redirected connection to that host, and to that host alone, takes it by the public key pinned to it (SHA-256 of the
+  SubjectPublicKeyInfo, `770551f1…74b8`; more with `PN_NEXTENDO_PIN`). The pin forgives only what a self-signed server cannot avoid (an
+  issuer no CA vouches for, no host name in it): an expired certificate, or one not valid yet, still fails. Nothing else is accepted
+  there: another self-signed key, the pinned key for another host, a wrong name or an expired certificate fails.
 - **Any other connection** trusts the phone's system CAs (`/apex/com.android.conscrypt/cacerts`, else
   `/system/etc/security/cacerts`), and neither Nextendo's CA nor the pin.
 
@@ -75,7 +78,7 @@ game or a pack brings can start networking or stand in for the account. `PN_NET_
 | `PN_ONLINE_UNVERIFIED=1` | with `PN_ONLINE=1`: online on for any game, to try one that is not verified yet |
 | `PN_NET_TRACE=1` | every socket and ssl call on the game's connections, with its result and the game's call site |
 | `PN_NEXTENDO_SERVER`, `PN_NEXTENDO_NAT` | the redirect's addresses (default: Nextendo Network's) |
-| `PN_NEXTENDO_PIN` | more server keys a redirected connection takes (SHA-256 of the SubjectPublicKeyInfo, 64 hex digits, comma-separated), for a Nextendo server whose self-signed key changed |
+| `PN_NEXTENDO_PIN` | more pinned server keys, each for one host: `host=key`, comma-separated (the key: SHA-256 of the SubjectPublicKeyInfo, 64 hex digits), for a Nextendo server whose self-signed key changed |
 | `PN_NEXTENDO_PID`, `PN_NEXTENDO_TOKEN` | the signed-in account, from the launcher; never logged |
 
 ## Status
