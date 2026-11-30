@@ -29,6 +29,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -129,20 +130,52 @@ static int fail_at(const char *where) { set_errno(errno, where); return -1; }
 static int fail_with_at(int e, const char *where) { set_errno(e, where); return -1; }
 
 // ---------- descriptors: the guest's numbers to Android's ----------
+// Android's socket behind a game's socket is always non-blocking. Whether the game's socket blocks, and its receive and send timeouts, are kept here, and a call that
+// blocks waits for the socket in pn_wait's slices (below), so no thread ever blocks in Android's socket calls
 enum { FD_FIRST = 3, FD_MAX = 512 };
 static _Atomic int g_fd[FD_MAX];                     // Android's descriptor + 1; 0 = free
 static _Atomic uint64_t g_tx[FD_MAX], g_rx[FD_MAX];  // bytes sent and received, for the close line
+static _Atomic int g_nb[FD_MAX], g_stream[FD_MAX];   // the game's socket is non-blocking (O_NONBLOCK, SOCK_NONBLOCK); a TCP socket
+static _Atomic int64_t g_rto[FD_MAX], g_sto[FD_MAX]; // SO_RCVTIMEO / SO_SNDTIMEO in ms (0: none, wait for good)
 static pthread_mutex_t g_fd_mu = PTHREAD_MUTEX_INITIALIZER;
-static int fd_new(int h) {
+static int fd_new(int h, int nb, int stream) {
     pthread_mutex_lock(&g_fd_mu);
     for (int g = FD_FIRST; g < FD_MAX; g++)
-        if (!atomic_load(&g_fd[g])) { atomic_store(&g_fd[g], h + 1); atomic_store(&g_tx[g], 0); atomic_store(&g_rx[g], 0); pthread_mutex_unlock(&g_fd_mu); return g; }
+        if (!atomic_load(&g_fd[g])) {
+            atomic_store(&g_tx[g], 0); atomic_store(&g_rx[g], 0); atomic_store(&g_nb[g], nb); atomic_store(&g_stream[g], stream);
+            atomic_store(&g_rto[g], 0); atomic_store(&g_sto[g], 0); atomic_store(&g_fd[g], h + 1);
+            pthread_mutex_unlock(&g_fd_mu); return g;
+        }
     pthread_mutex_unlock(&g_fd_mu);
     close(h); LOG("[RED] online: more than %d sockets open", FD_MAX - FD_FIRST);
     return fail_with(EMFILE);
 }
 static int fd_host(int g) { return g >= FD_FIRST && g < FD_MAX ? atomic_load(&g_fd[g]) - 1 : -1; }
 int pn_sock_host(int g) { return fd_host(g); }
+int pn_sock_nonblocking(int g) { return fd_host(g) >= 0 && atomic_load(&g_nb[g]); }
+
+// ---------- waits: a blocking call releases the game's core ----------
+// A thread that blocks in a socket or ssl call is in a native wait of the game's thread (hle_thread.c dm_thread_native_wait), as upstream's Poll and Select are since #610
+// (hle_net.c sk_sleep_ns): it gives its core up while it waits, and a stop of all threads does not wait for it. The wait is cut into slices of at most 100 ms, each
+// bracketed on its own and with no lock held, so the thread comes back between slices: one wait never holds a core, or a stop, for longer than a slice.
+static int64_t mono_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }
+static int poll_slice(struct pollfd *p, nfds_t n, int ms) {   // one bracketed poll of at most ms (0: no wait, not bracketed); EINTR is a slice with nothing
+    if (!ms) { int r = poll(p, n, 0); return r < 0 && errno == EINTR ? 0 : r; }
+    dm_thread_native_wait(1);
+    int r = poll(p, n, ms), e = errno;
+    dm_thread_native_wait(0);
+    errno = e;
+    return r < 0 && e == EINTR ? 0 : r;
+}
+int pn_wait(struct pollfd *p, unsigned n, int64_t ms) {   // poll in slices until something is ready or ms have passed (< 0: no end); as poll's result
+    int64_t end = ms < 0 ? -1 : mono_ms() + ms;
+    for (;;) {
+        int64_t left = end < 0 ? 100 : end - mono_ms();
+        int r = poll_slice(p, (nfds_t)n, left <= 0 ? 0 : left > 100 ? 100 : (int)left);
+        if (r || (end >= 0 && mono_ms() >= end)) return r;
+    }
+}
+int pn_wait_fd(int h, short events, int64_t ms) { struct pollfd p = {h, events, 0}; int r = pn_wait(&p, 1, ms); return r > 0 ? p.revents : r; }
 
 // ---------- sockaddr ----------
 typedef struct { uint8_t len, family; uint16_t port; uint32_t addr; uint8_t zero[8]; } g_sockaddr_in;   // FreeBSD's sockaddr_in, 16 bytes
@@ -203,10 +236,10 @@ const char *pn_redirected_host(uint32_t addr) {
 // ---------- socket calls ----------
 static int sk_socket(int dom, int type, int proto) {
     if (dom != G_AF_INET) { LOG("online: socket of family %d refused (only IPv4)", dom); return fail_with(EAFNOSUPPORT); }
-    int fl = SOCK_CLOEXEC | (type & (0x20000000 | 0x800) ? SOCK_NONBLOCK : 0);   // non-blocking: FreeBSD's SOCK_NONBLOCK bit, or Linux's (0x800, as O_NONBLOCK)
-    int h = socket(AF_INET, (type & 0xff) | fl, proto);
+    int nb = (type & (0x20000000 | 0x800)) != 0;   // the game asks for non-blocking: FreeBSD's SOCK_NONBLOCK bit, or Linux's (0x800, as O_NONBLOCK)
+    int h = socket(AF_INET, (type & 0xff) | SOCK_CLOEXEC | SOCK_NONBLOCK, proto);
     if (h < 0) return fail();
-    int g = fd_new(h);
+    int g = fd_new(h, nb, (type & 0xf) == SOCK_STREAM);
     static _Atomic int n; if (g >= 0 && atomic_fetch_add(&n, 1) < 64) LOG("online: socket %d (%s, protocol %d)", g, (type & 0xf) == SOCK_DGRAM ? "UDP" : (type & 0xf) == SOCK_STREAM ? "TCP" : "raw", proto);
     return g;
 }
@@ -234,16 +267,30 @@ static int sk_connect_(int g, const void *a, unsigned n) {
     char b[INET_ADDRSTRLEN]; const char *was = pn_redirected_host(s.sin_addr.s_addr);
     LOG("online: connect %d to %s:%u%s%s", g, ip_text(s.sin_addr.s_addr, b), ntohs(s.sin_port), was ? " for " : "", was ? was : "");
     if (!connect(h, (struct sockaddr *)&s, sizeof s)) return 0;
-    if (errno != EINPROGRESS) LOG("online: connect %d: %s", g, strerror(errno));
-    return fail();
+    if (errno != EINPROGRESS) { LOG("online: connect %d: %s", g, strerror(errno)); return fail(); }
+    if (atomic_load(&g_nb[g])) return fail();   // EINPROGRESS, as the game expects of a non-blocking socket
+    int64_t to = atomic_load(&g_sto[g]);        // a blocking connect: wait for it (its timeout is SO_SNDTIMEO, as Linux's)
+    int ev = pn_wait_fd(h, POLLOUT, to ? to : -1);
+    if (ev < 0) return fail();
+    if (!ev) { LOG("online: connect %d: timed out after %lld ms", g, (long long)to); return fail_with(ETIMEDOUT); }
+    int err = 0; socklen_t el = sizeof err;
+    if (getsockopt(h, SOL_SOCKET, SO_ERROR, &err, &el)) return fail();
+    if (err) { LOG("online: connect %d: %s", g, strerror(err)); return fail_with(err); }
+    return 0;
 }
 static int sk_listen(int g, int backlog) { HOST_FD(g, h); return listen(h, backlog) ? fail() : 0; }
 static int sk_accept(int g, void *a, unsigned *n) {
-    HOST_FD(g, h); struct sockaddr_storage s; socklen_t l = sizeof s;
-    int c = accept4(h, (struct sockaddr *)&s, &l, SOCK_CLOEXEC);
+    HOST_FD(g, h); struct sockaddr_storage s; socklen_t l = sizeof s; int c;
+    int64_t to = atomic_load(&g_rto[g]), end = to ? mono_ms() + to : -1;
+    while ((c = accept4(h, (struct sockaddr *)&s, &l, SOCK_CLOEXEC | SOCK_NONBLOCK)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && !atomic_load(&g_nb[g])) {
+        int ev = pn_wait_fd(h, POLLIN, end < 0 ? -1 : end - mono_ms());
+        if (ev < 0) return fail();
+        if (!ev) return fail_with(EAGAIN);   // SO_RCVTIMEO passed
+        l = sizeof s;
+    }
     if (c < 0) return fail();
     sa_out(&s, a, n);
-    return fd_new(c);
+    return fd_new(c, 0, 1);   // a new socket blocks until the game says otherwise
 }
 static int sk_shutdown_(int g, int how) { HOST_FD(g, h); return shutdown(h, how) ? fail() : 0; }
 static int sk_name(int g, void *a, unsigned *n, int peer) {
@@ -282,6 +329,10 @@ static int opt_host(int lvl, int opt, int *hl, int *ho) {
 }
 static int sk_setsockopt_(int g, int lvl, int opt, const void *v, unsigned n) {
     HOST_FD(g, h); int hl, ho;
+    if (lvl == 0xffff && (opt == 0x1005 || opt == 0x1006) && v && n >= 16) {   // SO_SNDTIMEO / SO_RCVTIMEO: a timeval {i64 seconds, i64 microseconds}, kept for the waits here
+        const int64_t *tv = v; int64_t ms = tv[0] * 1000 + (tv[1] + 999) / 1000;
+        atomic_store(opt == 0x1005 ? &g_sto[g] : &g_rto[g], ms > 0 ? ms : 0);
+    }
     if (!opt_host(lvl, opt, &hl, &ho)) {   // an option the phone has no counterpart for: taken as set, as an unknown one would hurt more than a missing tweak (logged)
         static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16) LOG("online: SetSockOpt level %#x option %#x on %d: no Android counterpart, taken as set", lvl, opt, g);
         return 0;
@@ -303,83 +354,131 @@ static int sk_fcntl_(int g, int cmd, long arg, const char *name) {
     int f = fcntl(h, F_GETFL);
     if (f < 0) return fail();
     switch (cmd) {
-    case G_F_GETFL: return (f & O_ACCMODE) | (f & O_NONBLOCK ? G_O_NONBLOCK : 0);
-    case G_F_SETFL: return fcntl(h, F_SETFL, arg & (G_O_NONBLOCK | G_O_NONBLOCK_BSD) ? f | O_NONBLOCK : f & ~O_NONBLOCK) ? fail() : 0;
+    case G_F_GETFL: return (f & O_ACCMODE) | (atomic_load(&g_nb[g]) ? G_O_NONBLOCK : 0);
+    case G_F_SETFL: atomic_store(&g_nb[g], (arg & (G_O_NONBLOCK | G_O_NONBLOCK_BSD)) != 0); return 0;   // Android's socket stays non-blocking (the waits above)
     case G_F_GETFD: case G_F_SETFD: return 0;   // close-on-exec: nothing is executed
     }
     return fail_with(EINVAL);
 }
 static int msg_host(int f) { return (f & ~0x80) | (f & 0x80 ? MSG_DONTWAIT : 0); }   // Linux's numbers (musl); FreeBSD's MSG_DONTWAIT bit (0x80) taken too
 static long count(_Atomic uint64_t *c, int g, long r) { if (r > 0) atomic_fetch_add(&c[g], (uint64_t)r); return r; }
-static long sk_recv_(int g, void *b, unsigned long n, int f) { HOST_FD(g, h); long r = recv(h, b, n, msg_host(f)); return r < 0 ? fail() : count(g_rx, g, r); }
-static long sk_send_(int g, const void *b, unsigned long n, int f) { HOST_FD(g, h); long r = send(h, b, n, msg_host(f) | MSG_NOSIGNAL); return r < 0 ? fail() : count(g_tx, g, r); }
+// Receive and send: tried without blocking; on a blocking socket, while the call would block, the thread waits for the socket (pn_wait_fd) up to its timeout, as
+// Horizon's blocking call would (a timeout is EAGAIN). A blocking send on a TCP socket sends all of it, and MSG_WAITALL (Linux's 0x100) receives all of it, as the kernel does
+static int would_block(void) { return errno == EAGAIN || errno == EWOULDBLOCK; }
+static int blocks(int g, int f) { return !atomic_load(&g_nb[g]) && !(f & (MSG_DONTWAIT | 0x80)); }
+static int io_wait(int h, short ev, int64_t end) {   // 1 ready, 0 the timeout passed (EAGAIN), -1 failed; end < 0: no timeout
+    int r = pn_wait_fd(h, ev, end < 0 ? -1 : end - mono_ms());
+    if (!r) errno = EAGAIN;
+    return r > 0 ? 1 : r;
+}
 static long sk_recvfrom_(int g, void *b, unsigned long n, int f, void *a, unsigned *al) {
     HOST_FD(g, h); struct sockaddr_storage s = {0}; socklen_t l = sizeof s;
-    long r = recvfrom(h, b, n, msg_host(f), (struct sockaddr *)&s, &l);
-    if (r < 0) return fail();
-    sa_out(&s, a, al); return count(g_rx, g, r);
+    int wait = blocks(g, f), all = wait && f & 0x100 && atomic_load(&g_stream[g]);
+    int64_t to = atomic_load(&g_rto[g]), end = to ? mono_ms() + to : -1; unsigned long got = 0;
+    for (;;) {
+        long r = recvfrom(h, (char *)b + got, n - got, (msg_host(f) & ~0x100) | MSG_DONTWAIT, (struct sockaddr *)&s, &l);
+        if (r > 0 && all && got + (unsigned long)r < n) { got += (unsigned long)r; continue; }
+        if (r >= 0) { sa_out(&s, a, al); return count(g_rx, g, (long)got + r); }
+        if (!wait || !would_block()) break;
+        int w = io_wait(h, POLLIN, end);
+        if (w <= 0) break;
+        l = sizeof s;
+    }
+    if (got) { sa_out(&s, a, al); return count(g_rx, g, (long)got); }   // part of a MSG_WAITALL receive, then a timeout or an error
+    return fail();
 }
+static long sk_recv_(int g, void *b, unsigned long n, int f) { return sk_recvfrom_(g, b, n, f, NULL, NULL); }
 static long sk_sendto_(int g, const void *b, unsigned long n, int f, const void *a, unsigned al) {
     HOST_FD(g, h); struct sockaddr_in s;
-    if (!a) { long r = send(h, b, n, msg_host(f) | MSG_NOSIGNAL); return r < 0 ? fail() : count(g_tx, g, r); }
-    if (sa_in(a, al, &s)) return -1;
-    long r = sendto(h, b, n, msg_host(f) | MSG_NOSIGNAL, (struct sockaddr *)&s, sizeof s);
-    return r < 0 ? fail() : count(g_tx, g, r);
+    if (a && sa_in(a, al, &s)) return -1;
+    int wait = blocks(g, f), all = wait && atomic_load(&g_stream[g]);
+    int64_t to = atomic_load(&g_sto[g]), end = to ? mono_ms() + to : -1; unsigned long sent = 0;
+    for (;;) {
+        long r = a ? sendto(h, (const char *)b + sent, n - sent, msg_host(f) | MSG_NOSIGNAL | MSG_DONTWAIT, (struct sockaddr *)&s, sizeof s)
+                   : send(h, (const char *)b + sent, n - sent, msg_host(f) | MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (r >= 0) { sent += (unsigned long)r; if (!all || sent >= n) return count(g_tx, g, (long)sent); continue; }
+        if (!wait || !would_block()) break;
+        if (io_wait(h, POLLOUT, end) <= 0) break;
+    }
+    if (sent) return count(g_tx, g, (long)sent);   // part of a blocking send, then a timeout or an error
+    return fail();
 }
+static long sk_send_(int g, const void *b, unsigned long n, int f) { return sk_sendto_(g, b, n, f, NULL, 0); }
 
-// Poll and Select: descriptors of ours go to Android's poll; a call with none of ours is upstream's (eventfds, or nothing to wait on)
+// Poll and Select: descriptors of ours go to Android's poll, in pn_wait's slices; a call with none of ours is upstream's (eventfds, or nothing to wait on: hle_net.c, whose
+// waits are sliced and release the core too). A call that has both looks at upstream's descriptors between slices, with no wait (dm_sk_poll / dm_sk_select at 0 ms), and
+// its slices are 10 ms then, so an eventfd written meanwhile is seen within 10 ms. Decrypted ssl data waiting over a socket counts as readable (pn_ssl_pending)
 typedef struct { int32_t fd; int16_t events, revents; } g_pollfd;
-static short ev_host(short e) { return e; }    // poll events: Linux's numbers on both sides
-static short ev_guest(short e) { return e; }
 static int sk_poll_(void *fds, uint64_t n, int ms) {
     g_pollfd *p = fds; uint64_t ours = 0, other = 0;
     for (uint64_t i = 0; i < n; i++) if (p[i].fd >= 0) { if (fd_host(p[i].fd) >= 0) ours++; else other++; }
     if (!ours) return dm_sk_poll(fds, n, ms);
-    if (other) { static _Atomic int k; if (!atomic_exchange(&k, 1)) LOG("[RED] online: a Poll mixes sockets with descriptors that are not sockets (eventfds?): those report nothing (open)"); }
     struct pollfd st[64], *hp = n <= 64 ? st : calloc(n, sizeof *hp);
-    if (!hp) return fail_with(ENOBUFS);   // ENOBUFS
-    int ssl_ready = 0;   // decrypted data already waiting in an ssl connection over the socket: readable now, whatever the raw socket says
+    g_pollfd ost[16], *op = !other ? NULL : other <= 16 ? ost : calloc(other, sizeof *op);
+    if (!hp || (other && !op)) { if (hp != st) free(hp); if (op != ost) free(op); return fail_with(ENOBUFS); }
+    uint64_t no = 0;
     for (uint64_t i = 0; i < n; i++) {
-        hp[i].fd = p[i].fd >= 0 ? fd_host(p[i].fd) : -1; hp[i].events = ev_host(p[i].events); hp[i].revents = 0;
-        if (hp[i].fd >= 0 && p[i].events & (POLLIN | POLLRDNORM) && pn_ssl_pending(p[i].fd) > 0) ssl_ready = 1;
+        int h = p[i].fd >= 0 ? fd_host(p[i].fd) : -1;
+        hp[i] = (struct pollfd){h, h >= 0 ? p[i].events : 0, 0};   // poll events: Linux's numbers on both sides
+        if (h < 0 && p[i].fd >= 0) op[no++] = (g_pollfd){p[i].fd, p[i].events, 0};
     }
-    int r = poll(hp, (nfds_t)n, ssl_ready ? 0 : ms);
-    if (r >= 0) {
-        r = 0;
+    int64_t end = ms < 0 ? -1 : mono_ms() + ms; int r;
+    for (;;) {
+        int ssl = 0;
+        for (uint64_t i = 0; i < n; i++) if (hp[i].fd >= 0 && p[i].events & (POLLIN | POLLRDNORM) && pn_ssl_pending(p[i].fd) > 0) ssl = 1;
+        int64_t left = end < 0 ? 100 : end - mono_ms();
+        int slice = ssl || left <= 0 ? 0 : left > (other ? 10 : 100) ? (other ? 10 : 100) : (int)left;
+        r = poll_slice(hp, (nfds_t)n, slice);
+        if (r < 0) { r = fail(); break; }
+        int ro = no ? dm_sk_poll(op, no, 0) : 0;
+        r = 0; uint64_t k = 0;
         for (uint64_t i = 0; i < n; i++) {
-            short ev = hp[i].fd >= 0 ? ev_guest(hp[i].revents) : 0;
-            if (hp[i].fd >= 0 && p[i].events & (POLLIN | POLLRDNORM) && pn_ssl_pending(p[i].fd) > 0) ev |= p[i].events & (POLLIN | POLLRDNORM);
+            short ev = 0;
+            if (hp[i].fd >= 0) {
+                ev = hp[i].revents;
+                if (p[i].events & (POLLIN | POLLRDNORM) && pn_ssl_pending(p[i].fd) > 0) ev |= p[i].events & (POLLIN | POLLRDNORM);
+            } else if (p[i].fd >= 0) ev = ro > 0 ? op[k++].revents : (k++, 0);
             p[i].revents = ev; r += ev != 0;
         }
-    } else r = fail();
+        if (r || (end >= 0 && mono_ms() >= end)) break;
+    }
     if (hp != st) free(hp);
+    if (op && op != ost) free(op);
     return r;
 }
 static int sk_select_(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int64_t *tv) {   // fd_set: 1024 bits; timeval: {i64 seconds, i64 microseconds}
     if (nfds > 1024) nfds = 1024;
-    uint64_t *sets[3] = {r, w, e}; int ours = 0;
-    for (int k = 0; k < 3; k++) for (int fd = 0; sets[k] && fd < nfds; fd++) if (sets[k][fd >> 6] >> (fd & 63) & 1 && fd_host(fd) >= 0) ours = 1;
+    uint64_t *sets[3] = {r, w, e}; int ours = 0, other = 0;
+    for (int k = 0; k < 3; k++) for (int fd = 0; sets[k] && fd < nfds; fd++) if (sets[k][fd >> 6] >> (fd & 63) & 1) { if (fd_host(fd) >= 0) ours = 1; else other = 1; }
     if (!ours) return dm_sk_select(nfds, r, w, e, tv);
     struct pollfd *hp = calloc(1024, sizeof *hp); int *gfd = calloc(1024, sizeof *gfd), np = 0;
-    if (!hp || !gfd) { free(hp); free(gfd); return fail_with(ENOBUFS); }   // ENOBUFS
+    uint64_t (*os)[16] = other ? calloc(3, sizeof *os) : NULL;   // upstream's descriptors of the three sets, looked at between slices
+    if (!hp || !gfd || (other && !os)) { free(hp); free(gfd); free(os); return fail_with(ENOBUFS); }
     for (int fd = 0; fd < nfds; fd++) {
-        short ev = 0;
-        if (r && r[fd >> 6] >> (fd & 63) & 1) ev |= POLLIN;
-        if (w && w[fd >> 6] >> (fd & 63) & 1) ev |= POLLOUT;
-        if (e && e[fd >> 6] >> (fd & 63) & 1) ev |= POLLPRI;
+        short ev = 0; int mine = fd_host(fd) >= 0;
+        for (int k = 0; k < 3; k++) if (sets[k] && sets[k][fd >> 6] >> (fd & 63) & 1) { if (mine) ev |= k == 0 ? POLLIN : k == 1 ? POLLOUT : POLLPRI; else os[k][fd >> 6] |= 1ull << (fd & 63); }
         if (ev) { hp[np] = (struct pollfd){fd_host(fd), ev, 0}; gfd[np++] = fd; }
     }
-    int got = poll(hp, (nfds_t)np, tv ? (int)(tv[0] * 1000 + tv[1] / 1000) : -1);
-    if (got < 0) { int r = fail(); free(hp); free(gfd); return r; }
-    for (int k = 0; k < 3; k++) if (sets[k]) for (int i = 0; i < np; i++) sets[k][gfd[i] >> 6] &= ~(1ull << (gfd[i] & 63));
-    int bits = 0;
-    for (int i = 0; i < np; i++) {
+    int64_t ms = tv ? tv[0] * 1000 + tv[1] / 1000 : -1, end = ms < 0 ? -1 : mono_ms() + ms; int bits = 0, got = 0;
+    uint64_t oo[3][16] = {{0}}; static const int64_t zero[2] = {0, 0};
+    for (;;) {
+        int64_t left = end < 0 ? 100 : end - mono_ms();
+        int slice = left <= 0 ? 0 : left > (other ? 10 : 100) ? (other ? 10 : 100) : (int)left;
+        got = poll_slice(hp, (nfds_t)np, slice);
+        if (got < 0) { int x = fail(); free(hp); free(gfd); free(os); return x; }
+        int og = 0;
+        if (other) { memcpy(oo, os, sizeof oo); og = dm_sk_select(nfds, r ? oo[0] : NULL, w ? oo[1] : NULL, e ? oo[2] : NULL, zero); if (og <= 0) memset(oo, 0, sizeof oo); }
+        if (got > 0 || og > 0 || (end >= 0 && mono_ms() >= end)) break;
+    }
+    for (int k = 0; k < 3; k++) if (sets[k]) memset(sets[k], 0, (size_t)((nfds + 63) / 64) * 8);
+    for (int i = 0; i < np && got > 0; i++) {
         short v = hp[i].revents; int fd = gfd[i];
         if (r && hp[i].events & POLLIN && v & (POLLIN | POLLHUP | POLLERR)) { r[fd >> 6] |= 1ull << (fd & 63); bits++; }
         if (w && hp[i].events & POLLOUT && v & (POLLOUT | POLLERR)) { w[fd >> 6] |= 1ull << (fd & 63); bits++; }
         if (e && hp[i].events & POLLPRI && v & POLLPRI) { e[fd >> 6] |= 1ull << (fd & 63); bits++; }
     }
-    free(hp); free(gfd);
+    if (other) for (int k = 0; k < 3; k++) if (sets[k]) for (int x = 0; x < (nfds + 63) / 64; x++) { sets[k][x] |= oo[k][x]; bits += __builtin_popcountll(oo[k][x]); }
+    free(hp); free(gfd); free(os);
     return bits;
 }
 
@@ -425,6 +524,30 @@ static int sk_select(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int6
 }
 
 // ---------- the resolver ----------
+// Android's getaddrinfo can take seconds (a DNS server that does not answer): it runs on a thread of its own, and the game's thread waits for it in pn_wait's slices
+typedef struct { char node[256], serv[64]; int has_node, has_serv; struct addrinfo hints, *res; int rc, efd; } gai_job;
+static void *gai_run(void *p) {
+    gai_job *j = p; uint64_t one = 1;
+    j->rc = getaddrinfo(j->has_node ? j->node : NULL, j->has_serv ? j->serv : NULL, &j->hints, &j->res);
+    if (write(j->efd, &one, sizeof one) < 0) LOG("[RED] online: resolve: the helper could not say it is done");
+    return NULL;
+}
+static int gai_waiting(const char *node, const char *serv, const struct addrinfo *hints, struct addrinfo **res) {
+    gai_job *j = calloc(1, sizeof *j); pthread_t t;
+    if (!j || (node && strlen(node) >= sizeof j->node) || (serv && strlen(serv) >= sizeof j->serv)) { free(j); return EAI_FAIL; }
+    if (node) { j->has_node = 1; strcpy(j->node, node); }
+    if (serv) { j->has_serv = 1; strcpy(j->serv, serv); }
+    j->hints = *hints;
+    if ((j->efd = eventfd(0, EFD_CLOEXEC)) < 0 || pthread_create(&t, NULL, gai_run, j)) {
+        if (j->efd >= 0) close(j->efd);
+        free(j); return EAI_SYSTEM;
+    }
+    while (pn_wait_fd(j->efd, POLLIN, -1) <= 0) {}   // the helper always writes once it is done
+    pthread_join(t, NULL);
+    int rc = j->rc; *res = j->res;
+    close(j->efd); free(j);
+    return rc;
+}
 // The guest's addrinfo has Android's field order (both BSD's): flags, family, socktype, protocol, addrlen, canonname, addr, next; its sockaddr is the guest's
 static int sk_getaddrinfo(const char *node, const char *serv, const void *hints, void **res) {
     if (res) *res = NULL;
@@ -432,7 +555,7 @@ static int sk_getaddrinfo(const char *node, const char *serv, const void *hints,
     if (hints) { const int32_t *hi = hints; hh.ai_flags = hi[0] & (AI_PASSIVE | AI_CANONNAME | AI_NUMERICHOST | AI_NUMERICSERV); hh.ai_socktype = hi[2]; hh.ai_protocol = hi[3];
                  if (hi[1] != 0 && hi[1] != G_AF_INET) return EAI_FAMILY; }
     const char *red = redirect_of(node);
-    int rc = getaddrinfo(red ? red : node, serv, &hh, &hr);
+    int rc = gai_waiting(red ? red : node, serv, &hh, &hr);
     if (rc) { LOG("online: resolve %s: %s", node ? node : "(none)", gai_strerror(rc)); return rc; }   // Android's EAI_* are BSD's numbers
     struct addrinfo *head = NULL, **tail = &head; char b[INET_ADDRSTRLEN] = "?";
     for (struct addrinfo *a = hr; a; a = a->ai_next) {

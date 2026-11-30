@@ -31,6 +31,12 @@ void *pn_upstream(const char *name);          // upstream's forced implementatio
 const char *pn_redirected_host(uint32_t addr);
 int pn_sock_host(int g);     // Android's descriptor behind the game's socket g, or -1 (pn_net.c)
 int pn_sock_close(int g);    // closes the game's socket g as its Close would (pn_net.c)
+int pn_sock_nonblocking(int g);   // the game's socket g is non-blocking (its O_NONBLOCK); Android's socket behind it always is (pn_net.c)
+// A blocking wait of a game's thread: poll in slices of at most 100 ms, each a native wait that releases the thread's core (hle_thread.c dm_thread_native_wait), with no
+// lock held; until something is ready or ms have passed (< 0: no end). pn_wait returns as poll; pn_wait_fd the one descriptor's revents, 0 at the timeout, -1 failed
+struct pollfd;
+int pn_wait(struct pollfd *p, unsigned n, int64_t ms);
+int pn_wait_fd(int h, short events, int64_t ms);
 
 // pn_ssl.c
 int pn_ssl_pending(int g);                                   // decrypted bytes waiting in the ssl connections over the game's socket g (socket Poll counts them as readable)

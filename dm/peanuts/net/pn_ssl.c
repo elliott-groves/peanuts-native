@@ -69,7 +69,7 @@ typedef struct { const void *key; uint64_t id; } ctx_t;
 typedef struct {
     const void *key; uint64_t id, ctx_id;
     int gfd, hfd;                                    // the game's socket, and the duplicate the connection works on
-    char host[256]; int do_not_close, handshaken, setup;
+    char host[256]; int do_not_close, handshaken, setup, nb;   // nb: the connection's IoMode is non-blocking
     Result last, verify;                             // verify: the handshake's certificate result (GetVerifyCertError)
     pn_trust_t trust;
     mbedtls_ssl_context ssl; mbedtls_ssl_config conf;
@@ -98,7 +98,14 @@ int pn_ssl_pending(int gfd) {
 }
 
 // ---------- the TLS session ----------
-static int nonblocking(const conn_t *c) { int f = fcntl(c->hfd, F_GETFL); return f >= 0 && (f & O_NONBLOCK); }
+// Android's socket under a connection is always non-blocking (pn_net.c), so Mbed TLS's callbacks never block: they answer WANT_READ / WANT_WRITE. A connection in the
+// blocking IoMode then waits for its socket in pn_wait's slices (the core released, no lock held) and goes on; a non-blocking one answers WouldBlock
+static int nonblocking(const conn_t *c) { return c->nb; }
+static Result io_wait(conn_t *c, int want) {   // 0 to go on, else the result to give up with
+    if (nonblocking(c)) return c->last = R_WOULD_BLOCK;
+    if (pn_wait_fd(c->hfd, want == MBEDTLS_ERR_SSL_WANT_READ ? POLLIN : POLLOUT, -1) < 0) { LOG("online: ssl %llu (%s): wait for the socket: %s", (unsigned long long)c->id, c->host, strerror(errno)); return c->last = R_INTERNAL; }
+    return 0;
+}
 static int bio_send(void *p, const unsigned char *b, size_t n) {
     conn_t *c = p; long r = send(c->hfd, b, n, MSG_NOSIGNAL);
     if (r >= 0) return (int)r;
@@ -142,7 +149,7 @@ static Result handshake(conn_t *c) {
     for (;;) {
         int r = mbedtls_ssl_handshake(&c->ssl);
         if (!r) break;
-        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) { if (nonblocking(c)) return c->last = R_WOULD_BLOCK; continue; }
+        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) { Result w = io_wait(c, r); if (w) return w; continue; }
         tls_err(c, "handshake", r);
         uint32_t f = mbedtls_ssl_get_verify_result(&c->ssl);
         if (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED && f && f != (uint32_t)-1) {
@@ -185,7 +192,7 @@ static Result tls_read(conn_t *c, char *b, int *out, unsigned n, int peek) {
         }
         if (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || r == MBEDTLS_ERR_SSL_CONN_EOF) return c->last = RES_OK;   // closed: 0 bytes
         if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;
-        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) { if (nonblocking(c)) return c->last = R_WOULD_BLOCK; continue; }
+        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) { Result w = io_wait(c, r); if (w) return w; continue; }
         tls_err(c, "read", r); return c->last = R_INTERNAL;
     }
 }
@@ -195,7 +202,7 @@ static Result tls_write(conn_t *c, const char *b, int *out, unsigned n) {
     for (;;) {
         int r = mbedtls_ssl_write(&c->ssl, (const unsigned char *)b, n);
         if (r >= 0) { if (!c->tx) first_line("request to", c, b, (size_t)r, 1); c->tx += (uint64_t)r; if (out) *out = r; return c->last = RES_OK; }
-        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) { if (nonblocking(c)) return c->last = R_WOULD_BLOCK; continue; }
+        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) { Result w = io_wait(c, r); if (w) return w; continue; }
         tls_err(c, "write", r); return c->last = R_INTERNAL;
     }
 }
@@ -261,7 +268,7 @@ static Result cn_socket(const void *self, int gfd) {
     int h = pn_sock_host(gfd);
     if (h < 0 || (h = fcntl(h, F_DUPFD_CLOEXEC, 0)) < 0) { LOG("online: ssl %llu: socket %d is not one of ours", (unsigned long long)c->id, gfd); return c->last = R_INVALID_SOCKET; }
     if (c->hfd >= 0) close(c->hfd);
-    c->hfd = h; c->gfd = gfd;
+    c->hfd = h; c->gfd = gfd; c->nb = pn_sock_nonblocking(gfd);   // the socket's mode until SetIoMode says otherwise
     if (!c->do_not_close) { pn_sock_close(gfd); c->gfd = -1; }   // Horizon's ssl owns the socket now
     TRACE("SetSocketDescriptor(%llu, %d)", (unsigned long long)c->id, gfd);
     return c->last = RES_OK;
@@ -274,8 +281,7 @@ static Result cn_host(const void *self, const char *h, unsigned n) {
 static Result cn_iomode(const void *self, int mode) {
     CONN(self, c);
     if (c->hfd < 0) return c->last = R_NO_SOCKET;
-    int f = fcntl(c->hfd, F_GETFL);
-    if (f >= 0) fcntl(c->hfd, F_SETFL, mode == IO_NONBLOCKING ? f | O_NONBLOCK : f & ~O_NONBLOCK);
+    c->nb = mode == IO_NONBLOCKING;   // the connection's own mode: the socket's O_NONBLOCK is shared with the game's descriptor and stays set (pn_net.c)
     TRACE("SetIoMode(%llu, %d)", (unsigned long long)c->id, mode);
     return RES_OK;
 }
@@ -302,7 +308,7 @@ static Result cn_poll(const void *self, uint32_t *out, const uint32_t *in, uint3
     if (c->hfd < 0) return c->last = R_NO_SOCKET;
     if (want & EV_READ && pending(c)) got |= EV_READ;
     struct pollfd p = {c->hfd, (short)((want & EV_READ ? POLLIN : 0) | (want & EV_WRITE ? POLLOUT : 0)), 0};
-    if (poll(&p, 1, got ? 0 : (int)ms) > 0) {
+    if (pn_wait(&p, 1, got ? 0 : ms == UINT32_MAX ? -1 : (int64_t)ms) > 0) {   // in slices, the core released
         if (want & EV_READ && p.revents & (POLLIN | POLLHUP)) got |= EV_READ;
         if (want & EV_WRITE && p.revents & POLLOUT) got |= EV_WRITE;
         if (p.revents & (POLLERR | POLLNVAL)) got |= EV_EXCEPT;
