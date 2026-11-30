@@ -277,6 +277,9 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMarginStart(Ui.dp(this, 10));
         row.addView(settings, lp);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);   // PEANUTS: the Nextendo account after Settings
+        np.setMarginStart(Ui.dp(this, 10));   // PEANUTS
+        row.addView(dev.peanuts.ui.NextendoHome.button(this, () -> page(true)), np);   // PEANUTS: its picture (friends, friend code), or a globe to sign in (dev.peanuts.online.NextendoHome)
         LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mp.setMarginStart(Ui.dp(this, 10));
         row.addView(dev.peanuts.users.ProfileButton.make(this, () -> page(true)), mp);   // the user playing now, with two users or more: Profile and switching (dev.peanuts.users)
@@ -559,6 +562,7 @@ public final class MainActivity extends Activity {
         if (gameBox != null && Game.load(this).size() != games.size()) refresh();   // a card FrontendLaunch added while Home was in the background
         onResumeViews();
         Ondevice.resume(this);
+        dev.peanuts.ui.OnlineRows.prepareAll(this);   // PEANUTS: a game token ready before online starts (a stand-in for Play together's PlayMode)
         Updater.resume(this);   // back from "Install unknown apps" with an update download waiting
         dev.peanuts.ui.LibrarySettings.resume(this);   // PEANUTS: back from Android's All files access page: a firmware folder picked before the access is read now (GitHub issue #42)
         ExitWatch.resume(this);

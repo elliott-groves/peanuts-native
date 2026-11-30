@@ -4396,3 +4396,22 @@ takes `envLines()` (`dm/peanuts/net/README.md`, "The account").
 
 `dev.peanuts.build.GameEnv.buildId` (Peanuts' own) reads the build ID the launcher records. Upstream candidate: no (Peanuts' online play).
 
+### Round 72, online play: Settings › Online, offered to the frontend (2026-11-30, for 0.2.0 Play together)
+
+Settings gets an Online section (`dev.peanuts.ui.OnlineRows`, Peanuts' own; `SettingsSections`, `SettingsHelp`): Online play, Nextendo account and Country, on the
+account's backend (`dev.peanuts.online.Nextendo`). Offered as one way the frontend can look; Play together's frontend is davdxpx's. Two one-line hooks stand in for
+PlayMode until it exists:
+
+| File | Hunks | Change | Marker |
+|---|---|---|---|
+| `android/app/src/main/java/dev/nxnative/android/GameActivity.java` | 1 | `start()` adds `OnlineRows.envFor(this, id)` (Nextendo's lines when Online play is on) | `// PEANUTS:` |
+| `android/app/src/main/java/dev/nxnative/android/MainActivity.java` | 2 | `onResume()` calls `OnlineRows.prepareAll(this)` (a game token before online starts); `headerButtons()`: the Nextendo button after Settings (`dev.peanuts.ui.NextendoHome`) | `// PEANUTS` on each line |
+| `android/app/src/main/res/drawable/ic_globe.xml`, `res/values/ids.xml` | new | the signed-out button's globe (Material Icons "language", Apache-2.0); `nx_cover_info`, which places a cover's player count | `PEANUTS:` comment |
+
+Home's Nextendo button and friends page (`dev.peanuts.ui.NextendoHome`, on `dev.peanuts.online.NextendoApi`: `/api/me`, `/api/friends`, Nextendo's public
+`/api/online-counts`) and the players-online pill on the covers (`dev.peanuts.ui.Library`) are Peanuts' own files; `dev.peanuts.online` stays without UI. The
+friend list needs the `friends` and `presence` scopes: a sign-in asks only for `game.matchmaking identity` (#1195), and the friends page asks for the two
+others when the player taps Allow friend list.
+
+Upstream candidate: no (Peanuts' online play).
+

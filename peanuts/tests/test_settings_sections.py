@@ -34,6 +34,8 @@ def built_rows():
     rows += ROW.findall(between(lib, 'public static void add(Activity a, LinearLayout content)', 'private static CharSequence companionsValue'))
     if 'card.addView(KitsUi.row(a))' in lib:   # Build kits: the row is built in its own file (an APK that downloads kits only)
         rows += ROW.findall(between((UI / 'KitsUi.java').read_text(encoding='utf-8'), 'static View row(Activity a) {', '\n    }\n'))
+    if 'OnlineRows.rows(a, card)' in lib:   # Settings › Online: its rows are built in their own file (OnlineRows.rows)
+        rows += ROW.findall(between((UI / 'OnlineRows.java').read_text(encoding='utf-8'), 'public static void rows(Activity a, LinearLayout card) {', '\n    }\n'))
     # the folder rows (LibraryFolders.rows, called from add): Add folder, and one row of each folder titled by its kind (FolderKinds, issue #546)
     folders = (UI / 'LibraryFolders.java').read_text(encoding='utf-8')
     rows += ROW.findall(between(folders, 'static void rows(Activity a, LinearLayout card) {', '\n    }\n'))
@@ -79,7 +81,7 @@ class Mapping(unittest.TestCase):
 
     def test_icons_are_in_the_resources(self):
         sections, rows = table()
-        self.assertEqual([s[1] for s in sections], ['Library', 'Console', 'Graphics', 'Controls', 'Screens', 'Users', 'App', 'Help', 'Developer', 'About'])
+        self.assertEqual([s[1] for s in sections], ['Library', 'Console', 'Graphics', 'Controls', 'Screens', 'Users', 'Online', 'App', 'Help', 'Developer', 'About'])
         icons = {s[2] for s in sections} | {i for _, i in rows} | {'menu', 'close', 'screen-landscape'}   # Screens on a device with one screen
         icons |= {i for r in by_value() for i in r[2::2]}
         res = APP / 'peanuts/res/drawable'

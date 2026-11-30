@@ -50,7 +50,8 @@ import javax.crypto.spec.GCMParameterSpec;
  *
  * The sign-in is OAuth 2.0 Authorization Code with PKCE in the browser (the password is only ever typed on nextendo.network), with a loopback redirect on a free
  * port picked at each sign-in (Nextendo does not compare a loopback redirect's port: its integration guide, wiki.nextendo.network/integration). It asks for
- * game.matchmaking, the only scope that gives a game token, and identity (the account's name). The client is the builder's own public application from
+ * game.matchmaking, the only scope that gives a game token, and identity (the account's name); friends and presence only when the player asks for the friend
+ * list (signIn social, Home's friends page). The client is the builder's own public application from
  * nextendo.network/developers (-PnxNextendoClientId, registered with the redirect http://127.0.0.1/callback); a build without one has no sign-in.
  *
  * Tokens: an access token lasts 1 h, the refresh token 30 days and is replaced at each use, the game token 24 h. Every refresh runs under one lock and only in the
@@ -63,12 +64,16 @@ public final class Nextendo {
     private static final String CLIENT_ID = dev.nxnative.android.BuildConfig.NEXTENDO_CLIENT_ID;   // public (PKCE, no secret); empty: no application in this build
     private static final String BASE = "https://nextendo.network";
     static final String SCOPES = "game.matchmaking identity";
+    /** The friend list's scopes (Home's friends page: NextendoHome, NextendoApi), which Nextendo's guide names for social features. Never asked by a plain
+     *  sign-in (#1195: online play asks only for SCOPES): the player asks for them on the friends page, and a sign-in that has them keeps asking for them */
+    static final String SOCIAL = "friends presence";
     private static final int SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000, HTTP_TIMEOUT_MS = 20_000;
     private static final long REFRESH_BELOW_MS = 12 * 3600_000L;   // prepare() gets a new game token when the kept one has less than this left
-    private static final String DIR = "nextendo", K_REFRESH = "refresh", K_GAME = "game", K_REFUSED = "refused", K_WAIT = "wait", K_COUNTRY = "country", KEY_ALIAS = "peanuts_nextendo";
+    private static final String DIR = "nextendo", K_REFRESH = "refresh", K_GAME = "game", K_REFUSED = "refused", K_WAIT = "wait", K_COUNTRY = "country", K_SCOPE = "scope", KEY_ALIAS = "peanuts_nextendo";
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean busy = new AtomicBoolean();
     private static final Object TOKENS = new Object();   // every refresh, and every write of the tokens, under this
+    private static String access; private static long accessExp;   // the account APIs' access token (NextendoApi): in memory only, 1 h
 
     /** What the frontend shows before the first online start (Play together's online consent screen) */
     public static final String CONSENT = "Online play connects this game to Nextendo Network (nextendo.network), an independent community service that is not "
@@ -98,6 +103,15 @@ public final class Nextendo {
         String cc = load(c, K_COUNTRY);
         if (cc == null) cc = java.util.Locale.getDefault().getCountry();
         return cc != null && cc.matches("[A-Z]{2}") ? cc : null;
+    }
+    /**
+     * Whether the account's sign-in grants a scope (friends, presence): the scope Nextendo's token answer names, else what that sign-in asked for (a sign-in
+     * kept from before this branch: SCOPES). A refresh keeps the grant: the friend list's scopes need a sign-in that asks for them (signIn social)
+     */
+    public static boolean allows(Context c, String scope) {
+        if (load(c, K_REFRESH) == null) return false;
+        String g = load(c, K_SCOPE);
+        return (" " + (g == null ? SCOPES : g) + " ").contains(" " + scope + " ");
     }
     /** Whether a country was chosen (else the phone's is used) */
     public static boolean countryChosen(Context c) { return load(c, K_COUNTRY) != null; }
@@ -162,14 +176,17 @@ public final class Nextendo {
 
     // ---------- sign in / out ----------
     /** Opens the sign-in page in the browser and waits for its answer on a loopback port; done gets null or why not, on the UI thread */
-    public static void signIn(Activity a, Consumer<String> done) {
+    public static void signIn(Activity a, Consumer<String> done) { signIn(a, false, done); }
+    /** The same, social: also the friend list's scopes (SOCIAL), which a sign-in that already has them asks for again */
+    public static void signIn(Activity a, boolean social, Consumer<String> done) {
         if (!configured()) { done.accept("this build has no Nextendo application (build it with -PnxNextendoClientId)"); return; }
         if (!launcherProcess(a)) { done.accept("the sign-in runs in the launcher only"); return; }
         if (!busy.compareAndSet(false, true)) { done.accept("a sign-in or a refresh is already running"); return; }
         Context app = a.getApplicationContext();
+        String scopes = social || allows(app, "friends") ? SCOPES + " " + SOCIAL : SCOPES;
         new Thread(() -> {
             String r;
-            try { r = runSignIn(a, app); } catch (Exception e) { r = e.getClass().getSimpleName(); Log.w(TAG, "sign-in: " + e.getClass().getSimpleName()); }
+            try { r = runSignIn(a, app, scopes); } catch (Exception e) { r = e.getClass().getSimpleName(); Log.w(TAG, "sign-in: " + e.getClass().getSimpleName()); }
             busy.set(false);
             String why = r;
             UI.post(() -> done.accept(why));
@@ -180,14 +197,20 @@ public final class Nextendo {
     public static void signOut(Context c) {
         Context app = c.getApplicationContext();
         String rt;
-        synchronized (TOKENS) { rt = load(app, K_REFRESH); for (String k : new String[] {K_REFRESH, K_GAME, K_REFUSED, K_WAIT}) remove(app, k); }
-        if (rt != null) new Thread(() -> {
+        synchronized (TOKENS) { rt = load(app, K_REFRESH); for (String k : new String[] {K_REFRESH, K_GAME, K_REFUSED, K_WAIT, K_SCOPE}) remove(app, k); access = null; accessExp = 0; }
+        NextendoApi.forget(app);   // the friends page's cached account and lists
+        if (rt != null) revoke(app, rt);
+    }
+
+    /** Revokes a refresh token at Nextendo, in the background */
+    private static void revoke(Context app, String rt) {
+        new Thread(() -> {
             try { form("/api/oauth/revoke", "token=" + enc(rt) + "&token_type_hint=refresh_token&client_id=" + enc(CLIENT_ID), "revoke", app); }   // always 200 (Nextendo's guide)
             catch (Exception e) { Log.w(TAG, "revoke: " + e.getClass().getSimpleName()); }
         }, "nextendo-revoke").start();
     }
 
-    private static String runSignIn(Activity a, Context app) throws Exception {
+    private static String runSignIn(Activity a, Context app, String scopes) throws Exception {
         String verifier = random(32), state = random(24);
         String challenge = b64url(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
         try (ServerSocket server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))) {   // a free port, picked now
@@ -195,7 +218,7 @@ public final class Nextendo {
             server.setSoTimeout(SIGN_IN_TIMEOUT_MS);
             Uri url = Uri.parse(BASE + "/api/oauth/authorize").buildUpon()
                     .appendQueryParameter("response_type", "code").appendQueryParameter("client_id", CLIENT_ID)
-                    .appendQueryParameter("redirect_uri", redirect).appendQueryParameter("scope", SCOPES)
+                    .appendQueryParameter("redirect_uri", redirect).appendQueryParameter("scope", scopes)
                     .appendQueryParameter("state", state).appendQueryParameter("code_challenge", challenge)
                     .appendQueryParameter("code_challenge_method", "S256").build();
             UI.post(() -> a.startActivity(new Intent(Intent.ACTION_VIEW, url)));
@@ -213,7 +236,11 @@ public final class Nextendo {
                     JSONObject t = form("/api/oauth/token", "grant_type=authorization_code&code=" + enc(code) + "&client_id=" + enc(CLIENT_ID)
                             + "&redirect_uri=" + enc(redirect) + "&code_verifier=" + enc(verifier), "sign-in", app);
                     if (t == null || t.optString("refresh_token").isEmpty() || t.optString("access_token").isEmpty()) return "Nextendo gave no tokens";
+                    // A sign-in over a kept one replaces its refresh token here without revoking it: Nextendo's revoke ends the application's whole grant on
+                    // the account (the next sign-in shows the consent page again), the new sign-in's tokens with it (seen on the phone, 2026-11-30)
                     store(app, K_REFRESH, t.getString("refresh_token"));
+                    keepAccess(t);
+                    keepScope(app, t, scopes);
                     remove(app, K_REFUSED);
                     return fetchGameToken(app, t.getString("access_token")) ? null : "signed in, but Nextendo gave no game token" + refusedWords(app);
                 }
@@ -248,10 +275,12 @@ public final class Nextendo {
         int[] http = new int[1];
         JSONObject t = form("/api/oauth/token", "grant_type=refresh_token&refresh_token=" + enc(rt) + "&client_id=" + enc(CLIENT_ID), "refresh", app, http);
         if (t == null) {
-            if (http[0] == 400 || http[0] == 401) { Log.w(TAG, "the refresh token was refused: signed out"); remove(app, K_REFRESH); remove(app, K_GAME); }   // invalid_grant: expired, or an older one reused
+            if (http[0] == 400 || http[0] == 401) { Log.w(TAG, "the refresh token was refused: signed out"); remove(app, K_REFRESH); remove(app, K_GAME); remove(app, K_SCOPE); }   // invalid_grant: expired, or an older one reused
             return null;
         }
         if (!t.optString("refresh_token").isEmpty()) store(app, K_REFRESH, t.getString("refresh_token"));
+        keepAccess(t);
+        keepScope(app, t, null);
         return t.optString("access_token", null);
     }
 
@@ -273,6 +302,34 @@ public final class Nextendo {
         Log.i(TAG, "game token received, valid " + ttl / 3600 + " h");
         return true;
     }
+
+    /** The scopes a token answer grants (its scope, else asked: what the sign-in asked for; null keeps what is stored), checked to be scope names */
+    private static void keepScope(Context app, JSONObject t, String asked) {
+        String g = t.optString("scope", "").trim();
+        if (g.isEmpty()) g = asked;
+        if (g == null || !g.matches("[a-z.]+( [a-z.]+)*") || g.length() > 200) return;
+        try { store(app, K_SCOPE, g); } catch (Exception e) { Log.w(TAG, "scope: " + e.getClass().getSimpleName()); }
+        Log.i(TAG, "granted: " + g);
+    }
+
+    private static void keepAccess(JSONObject t) {
+        if (t.optString("access_token").isEmpty()) return;
+        synchronized (TOKENS) { access = t.optString("access_token"); accessExp = System.currentTimeMillis() + t.optLong("expires_in", 3600) * 1000L; }
+    }
+    /** An access token for the account APIs (NextendoApi) with at least two minutes left, refreshed when needed (fresh: always); null when signed out, refused,
+     *  or outside the launcher's process. Network: never on the UI thread */
+    static String accessToken(Context c, boolean fresh) throws Exception {
+        Context app = c.getApplicationContext();
+        if (!launcherProcess(app)) return null;
+        synchronized (TOKENS) {
+            if (!fresh && access != null && accessExp - System.currentTimeMillis() > 120_000L) return access;
+            String a = refreshLocked(app);
+            if (a != null && tokenMsLeft(app) <= REFRESH_BELOW_MS) { try { fetchGameToken(app, a); } catch (Exception ignored) { /* the next start asks again */ } }
+            return a;
+        }
+    }
+    static String base() { return BASE; }
+    static String clientId() { return CLIENT_ID; }
 
     private static JSONObject gameToken(Context c) { return json(load(c, K_GAME)); }
     private static long tokenMsLeft(Context c) { JSONObject g = gameToken(c); return g == null ? 0 : Math.max(0, g.optLong("exp") - System.currentTimeMillis()); }

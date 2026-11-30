@@ -70,6 +70,10 @@ public final class SettingsHelp {
         // Users
         put(m, "Users", "The console's users, each with saves of their own, and the one games start with.", "Player");
         put(m, "Miis", "Make Miis of your own. Games that ask for a Mii list them as the console's.", null);
+        // Online
+        put(m, "Online play", "Lets games verified for online play go online on Nextendo Network, an independent community service. Every other game stays offline. From the next game start.", "Off");
+        put(m, "Nextendo account", "Signs in to your Nextendo Network account in the browser; your password is only typed on nextendo.network. Shows what each verified game can do, gets a new game token, or signs out.", null);
+        put(m, "Country", "The country games show by your name online, like Mario Kart 8 Deluxe's flag. It goes only to games verified for online play.", "Device");
         // App
         put(m, "Haptics", "The app's touch feedback. System follows Android's setting, Off turns the app's own feedback off.", "System");
         put(m, "Motion", "The app's animations. System follows Android's setting, Reduced keeps fades and progress only.", "System");
