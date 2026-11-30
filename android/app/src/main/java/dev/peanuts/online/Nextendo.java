@@ -65,7 +65,7 @@ public final class Nextendo {
     static final String SCOPES = "game.matchmaking identity";
     private static final int SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000, HTTP_TIMEOUT_MS = 20_000;
     private static final long REFRESH_BELOW_MS = 12 * 3600_000L;   // prepare() gets a new game token when the kept one has less than this left
-    private static final String DIR = "nextendo", K_REFRESH = "refresh", K_GAME = "game", K_REFUSED = "refused", K_WAIT = "wait", KEY_ALIAS = "peanuts_nextendo";
+    private static final String DIR = "nextendo", K_REFRESH = "refresh", K_GAME = "game", K_REFUSED = "refused", K_WAIT = "wait", K_COUNTRY = "country", KEY_ALIAS = "peanuts_nextendo";
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean busy = new AtomicBoolean();
     private static final Object TOKENS = new Object();   // every refresh, and every write of the tokens, under this
@@ -88,6 +88,23 @@ public final class Nextendo {
         if (load(c, K_REFRESH) == null) return null;
         JSONObject g = gameToken(c);
         return g == null ? "" : g.optString("username", "");
+    }
+
+    /**
+     * The account's country for online play, an ISO 3166-1 alpha-2 code (PN_NEXTENDO_COUNTRY: the flag Mario Kart 8 Deluxe shows by a player's name; it goes to
+     * verified builds only, with the account): the one chosen, else the phone's, else null. The player's name is not here: games take it from Settings › Users
+     */
+    public static String country(Context c) {
+        String cc = load(c, K_COUNTRY);
+        if (cc == null) cc = java.util.Locale.getDefault().getCountry();
+        return cc != null && cc.matches("[A-Z]{2}") ? cc : null;
+    }
+    /** Whether a country was chosen (else the phone's is used) */
+    public static boolean countryChosen(Context c) { return load(c, K_COUNTRY) != null; }
+    /** Chooses the country (two capital letters); null or anything else goes back to the phone's */
+    public static void country(Context c, String cc) {
+        try { if (cc != null && cc.matches("[A-Z]{2}")) store(c, K_COUNTRY, cc); else remove(c, K_COUNTRY); }
+        catch (Exception e) { Log.w(TAG, "country: " + e.getClass().getSimpleName()); }
     }
 
     /** Whether the title can start online now, and why not (contract 2). Reads only what is stored: never the network, fine on the UI thread */
@@ -138,6 +155,8 @@ public final class Nextendo {
         out.add("PN_ONLINE=1");
         out.add("PN_NEXTENDO_PID=" + g.optLong("pid"));
         out.add("PN_NEXTENDO_TOKEN=" + g.optString("token"));
+        String cc = country(c);
+        if (cc != null) out.add("PN_NEXTENDO_COUNTRY=" + cc);
         return out;
     }
 
