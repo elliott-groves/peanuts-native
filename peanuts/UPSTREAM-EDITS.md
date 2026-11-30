@@ -4384,3 +4384,15 @@ carry their attributes. The Mac keeps its copy-on-write clone and swap.
 | `android/app/src/main/java/dev/nxnative/android/GameActivity.java` | 2 | `guard` refuses `PN_ONLINE*` and `PN_NEXTENDO_*` from every user or game line (`dev.peanuts.online.OnlineEnv`, Peanuts' own); the refused lines' log message names them | `// PEANUTS:` |
 
 Upstream candidate: no (Peanuts' online play).
+
+### Round 71, online play on Nextendo Network: the account (2026-11-30, for 0.2.0 Play together)
+
+`dev.peanuts.online.Nextendo` and `OnlineStatus` (Peanuts' own) are the account's side of online play, with no UI: the frontend shows `status()`, PlayMode
+takes `envLines()` (`dm/peanuts/net/README.md`, "The account").
+
+| File | Hunks | Change | Marker |
+|---|---|---|---|
+| `android/app/build.gradle` | 2 | `-PnxNextendoClientId` (checked: letters, digits, `_`, `-`) into `BuildConfig.NEXTENDO_CLIENT_ID` | `// PEANUTS` on each line |
+
+`dev.peanuts.build.GameEnv.buildId` (Peanuts' own) reads the build ID the launcher records. Upstream candidate: no (Peanuts' online play).
+
