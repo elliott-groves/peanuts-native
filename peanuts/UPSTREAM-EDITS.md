@@ -4381,6 +4381,6 @@ carry their attributes. The Mac keeps its copy-on-write clone and swap.
 | `dm/host/loader.c` | 1 | `force_lookup` asks `pn_force_lookup` first, Android's host only (`#if PLAT_ANDROID`); it answers NULL unless `PN_ONLINE=1` | `// PEANUTS:` |
 | `android/host/CMakeLists.txt` | 1 | `dm/peanuts/net/*.c` and Mbed TLS (`dm/peanuts/third_party/mbedtls/library/*.c`, `-O2 -w`) in `HOST_C`, with their include folders and `MBEDTLS_USER_CONFIG_FILE` | `# PEANUTS:` on each line |
 | `android/app/src/main/cpp/nxlaunch.c` | 1 | the env log line prints `(hidden)` for `PN_NEXTENDO_PID` and `PN_NEXTENDO_TOKEN` | `// PEANUTS:` |
+| `android/app/src/main/java/dev/nxnative/android/GameActivity.java` | 2 | `guard` refuses `PN_ONLINE*` and `PN_NEXTENDO_*` from every user or game line (`dev.peanuts.online.OnlineEnv`, Peanuts' own); the refused lines' log message names them | `// PEANUTS:` |
 
 Upstream candidate: no (Peanuts' online play).
-

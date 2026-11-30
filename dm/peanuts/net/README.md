@@ -1,7 +1,7 @@
 # dm/peanuts/net: online play on Nextendo Network
 
 Games go online on [Nextendo Network](https://nextendo.network), the community replacement for Nintendo's online
-services. Off unless `PN_ONLINE=1` is in the host's environment (`env.txt`), and then only for a game build it is verified
+services. Off unless `PN_ONLINE=1` is in the host's environment, which only the launcher writes, and then only for a game build it is verified
 on: `g_verified` in `pn_net.c`, by main's build ID (today Mario Kart 8 Deluxe 4.0.1). Any other game stays offline with a
 `[RED]` line until it is tried with `PN_ONLINE_UNVERIFIED=1` and added there. Off, every network call keeps
 upstream's offline answers (`dm/host/hle_net.c`, `hle_offline.c`, `hle_account.c`). Upstream's local wireless over IP (`DM_COOP`,
@@ -63,7 +63,11 @@ The host takes the signed-in Nextendo account from `PN_NEXTENDO_PID` and `PN_NEX
 writes, from its own sign-in (the next change of this series). Without them the account is unavailable, and the game
 stays offline as it does with online play off.
 
-## Settings (`env.txt`)
+## Settings
+
+`PN_ONLINE*` and `PN_NEXTENDO_*` are the launcher's alone (Play together, `peanuts/docs/PLAY-TOGETHER.md`, contract 3): a line that names one in `env.txt`,
+`env-<id>.txt`, Settings › Advanced, Link Play or a game's own lines is refused at the start (`GameActivity.guard`, `dev.peanuts.online.OnlineEnv`), so no file a
+game or a pack brings can start networking or stand in for the account. `PN_NET_TRACE` is a diagnostic switch and may come from `env.txt`.
 
 | Key | Meaning |
 |---|---|
