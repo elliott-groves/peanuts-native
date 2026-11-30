@@ -196,6 +196,13 @@ static void sa_out(const struct sockaddr_storage *h, void *g, unsigned *glen) {
     memcpy(g, &s, *glen < sizeof s ? *glen : sizeof s); *glen = sizeof s;
 }
 static const char *ip_text(uint32_t a, char *b) { inet_ntop(AF_INET, &a, b, INET_ADDRSTRLEN); return b; }
+// An address as the log shows it (Play together's contract 8: a shared log hides addresses): Nextendo Network's two published server addresses in full, any
+// other (the phone's, a peer's, a host off the redirect) by its first number only ("203.*.*.*")
+static int nextendo_addr(uint32_t a);
+static const char *log_ip(uint32_t a, char *b) {
+    if (nextendo_addr(a)) return ip_text(a, b);
+    snprintf(b, INET_ADDRSTRLEN, "%u.*.*.*", (unsigned)(ntohl(a) >> 24)); return b;
+}
 
 // ---------- the DNS redirect ----------
 static char g_server[64] = "51.178.29.194", g_nat[64] = "164.132.111.120";   // Nextendo Network's server and its second NAT-check responder (Prelude-Nextendo's, see the top)
@@ -205,6 +212,11 @@ static void cfg_init(void) {
     if (s && *s) snprintf(g_server, sizeof g_server, "%s", s);
     if (n && *n) snprintf(g_nat, sizeof g_nat, "%s", n);
     LOG("online: Nintendo's online hosts resolve to %s, the NAT check's second host to %s", g_server, g_nat);
+}
+static int nextendo_addr(uint32_t a) {
+    pthread_once(&g_cfg_once, cfg_init);
+    struct in_addr x;
+    return (inet_pton(AF_INET, g_server, &x) == 1 && x.s_addr == a) || (inet_pton(AF_INET, g_nat, &x) == 1 && x.s_addr == a);
 }
 static int host_is(const char *host, const char *dom) {   // host is dom or one of its subdomains
     size_t h = strlen(host), d = strlen(dom);
@@ -261,13 +273,13 @@ int pn_sock_close(int g) { return sk_close(g, "nnsocketClose"); }
 #define HOST_FD(g, h) int h = fd_host(g); if (h < 0) return fail_with(EBADF)
 static int sk_bind(int g, const void *a, unsigned n) {
     HOST_FD(g, h); struct sockaddr_in s; if (sa_in(a, n, &s)) return -1;
-    char b[INET_ADDRSTRLEN]; LOG("online: bind %d to %s:%u", g, ip_text(s.sin_addr.s_addr, b), ntohs(s.sin_port));
+    char b[INET_ADDRSTRLEN]; LOG("online: bind %d to %s:%u", g, s.sin_addr.s_addr ? log_ip(s.sin_addr.s_addr, b) : "any address", ntohs(s.sin_port));
     return bind(h, (struct sockaddr *)&s, sizeof s) ? fail() : 0;
 }
 static int sk_connect_(int g, const void *a, unsigned n) {
     HOST_FD(g, h); struct sockaddr_in s; if (sa_in(a, n, &s)) return -1;
     char b[INET_ADDRSTRLEN]; const char *was = pn_redirected_host(s.sin_addr.s_addr);
-    LOG("online: connect %d to %s:%u%s%s", g, ip_text(s.sin_addr.s_addr, b), ntohs(s.sin_port), was ? " for " : "", was ? was : "");
+    LOG("online: connect %d to %s:%u%s%s", g, log_ip(s.sin_addr.s_addr, b), ntohs(s.sin_port), was ? " for " : "", was ? was : "");
     if (!connect(h, (struct sockaddr *)&s, sizeof s)) return 0;
     if (errno != EINPROGRESS) { LOG("online: connect %d: %s", g, strerror(errno)); return fail(); }
     if (atomic_load(&g_nb[g])) return fail();   // EINPROGRESS, as the game expects of a non-blocking socket
@@ -500,7 +512,7 @@ static long sk_send(int g, const void *b, unsigned long n, int f) { long r = sk_
 static const char *peer_text(const void *a, char *buf) {   // a guest sockaddr as address:port, for the trace
     const g_sockaddr_in *s = a; char ip[INET_ADDRSTRLEN];
     if (!s || s->family != G_AF_INET) return "-";
-    snprintf(buf, 40, "%s:%u", ip_text(s->addr, ip), ntohs(s->port)); return buf;
+    snprintf(buf, 40, "%s:%u", log_ip(s->addr, ip), ntohs(s->port)); return buf;
 }
 static long sk_recvfrom(int g, void *b, unsigned long n, int f, void *a, unsigned *al) {
     long r = sk_recvfrom_(g, b, n, f, a, al); char pb[40];
@@ -571,7 +583,7 @@ static int sk_getaddrinfo(const char *node, const char *serv, const void *hints,
         o->ai_addrlen = sizeof *sa; o->ai_addr = (struct sockaddr *)sa;
         if (cl) { o->ai_canonname = (char *)(sa + 1); memcpy(o->ai_canonname, canon, cl); }
         if (red) remember(in->sin_addr.s_addr, node);
-        if (!head) ip_text(in->sin_addr.s_addr, b);
+        if (!head) log_ip(in->sin_addr.s_addr, b);
         *tail = o; tail = &o->ai_next;
     }
     freeaddrinfo(hr);
@@ -644,7 +656,7 @@ static uint32_t local_ip_now(uint32_t *mask) {   // the address Android routes o
         freeifaddrs(ifs);
     }
     if (mask) *mask = m;
-    static _Atomic int once; if (!atomic_exchange(&once, 1)) { char b[INET_ADDRSTRLEN]; LOG("online: the phone's address %s", ip ? ip_text(ip, b) : "(none: no network?)"); }
+    static _Atomic int once; if (!atomic_exchange(&once, 1)) { char b[INET_ADDRSTRLEN]; LOG("online: the phone's address %s", ip ? log_ip(ip, b) : "(none: no network?)"); }
     return ip;
 }
 static Result ip_config(uint32_t *ip, uint32_t *mask, uint32_t *gw, uint32_t *dns1, uint32_t *dns2) {
