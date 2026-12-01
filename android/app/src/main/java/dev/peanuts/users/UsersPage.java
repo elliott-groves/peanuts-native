@@ -87,7 +87,7 @@ public final class UsersPage {
         // on the window's observer only while col is in it: added there for good, every Settings laid out again left one more (and its page) behind
         android.view.ViewTreeObserver.OnWindowFocusChangeListener focus = has -> { if (has && col.isAttachedToWindow()) p.refresh(); };
         col.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) { v.getViewTreeObserver().addOnWindowFocusChangeListener(focus); }
+            @Override public void onViewAttachedToWindow(View v) { v.getViewTreeObserver().addOnWindowFocusChangeListener(focus); p.refresh(); }   // shown again: another section may have renamed a user (Settings › Online)
             @Override public void onViewDetachedFromWindow(View v) { v.getViewTreeObserver().removeOnWindowFocusChangeListener(focus); }
         });
         if (col.isAttachedToWindow()) col.getViewTreeObserver().addOnWindowFocusChangeListener(focus);

@@ -17,7 +17,7 @@ public final class SettingsSectionsJvmTest {
     private static void yes(boolean b, String what) { n++; if (!b) throw new AssertionError(what); }
 
     public static void main(String[] a) {
-        // the ten sections, in the sidebar's order, each with its icon
+        // the sections, in the sidebar's order, each with its icon (PEANUTS: eleven with Online)
         List<String> labels = new ArrayList<>();
         for (SettingsSections.Section s : SettingsSections.ALL) {
             labels.add(s.label);
@@ -28,7 +28,10 @@ public final class SettingsSectionsJvmTest {
                 eq(s.key.equals("screens") ? k.icon : s.icon, SettingsSections.icon(s, k));
             eq(s.icon, SettingsSections.icon(s, DeviceScreens.Kind.TWO_SCREENS));
         }
-        eq("[Library, Console, Graphics, Controls, Screens, Users, App, Help, Developer, About]", labels);
+        eq("[Library, Console, Graphics, Controls, Screens, Users, Online, App, Help, Developer, About]", labels);   // PEANUTS: the Online section (OnlineRows)
+        eq("online/Nextendo Network", SettingsSections.place("Online play", null));   // PEANUTS
+        eq("online/Nextendo Network", SettingsSections.place("Nextendo account", null));   // PEANUTS
+        eq("online/Nextendo Network", SettingsSections.place("Country", null));   // PEANUTS
         eq(labels, SettingsSections.names());
 
         // the rows of the long page, by the heading they were built under
