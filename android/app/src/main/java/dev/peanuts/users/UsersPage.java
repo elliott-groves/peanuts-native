@@ -80,6 +80,10 @@ public final class UsersPage {
         p.below = below;
         p.refresh();
         col.getViewTreeObserver().addOnWindowFocusChangeListener(has -> { if (has && col.isAttachedToWindow()) p.refresh(); });
+        col.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {   // shown again: another section may have renamed a user (Settings › Online)
+            @Override public void onViewAttachedToWindow(View v) { p.refresh(); }
+            @Override public void onViewDetachedFromWindow(View v) {}
+        });
         return p;
     }
 

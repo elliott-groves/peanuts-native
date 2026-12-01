@@ -83,6 +83,11 @@ The launcher's side is `dev.peanuts.online.Nextendo`, with no UI of its own (Pla
   Deluxe shows by a player's name (`pn_account.c` answers `LoadCachedNintendoAccountInfo` with it). It goes to verified builds only, with the
   account. The player's name is not online play's: games take it from Settings › Users (`DM_USERS`, `hle_account.c`) online and offline.
 
+**Settings › Online** (`dev.peanuts.ui.OnlineRows`) is the frontend on this backend: Online play (the switch PlayMode reads, `OnlineRows.on`),
+Nextendo account (the consent text once, the sign-in, then each verified game's `status` from `OnlineStatus.games`, New game token and Sign out) and
+Country. After a sign-in it offers the Nextendo username as the name of the user games start with while that is still "Player". It writes no start's
+lines: PlayMode asks `envLines` (contract 1).
+
 The refresh token and the game token are kept in the app's own files, encrypted with a key in the Android Keystore, and never logged.
 
 The build carries no Nextendo application of its own; each builder registers one on [nextendo.network/developers](https://nextendo.network/developers)

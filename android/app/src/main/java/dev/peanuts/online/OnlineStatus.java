@@ -39,6 +39,13 @@ public final class OnlineStatus {
 
     public boolean available() { return reason == Reason.AVAILABLE; }
 
+    /** The verified games for the frontend, each {title ID, name} (a copy): what Settings › Online lists with each game's status */
+    public static String[][] games() {
+        String[][] out = new String[VERIFIED.length][];
+        for (int i = 0; i < out.length; i++) out[i] = new String[] {VERIFIED[i][0], VERIFIED[i][3]};
+        return out;
+    }
+
     /** The verified entry for a title, or null */
     static String[] verified(String titleId) {
         if (titleId == null) return null;
