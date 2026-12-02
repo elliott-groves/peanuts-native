@@ -118,16 +118,22 @@ public final class ModStore {
             if (!k.isDirectory() || k.getName().startsWith(".")) continue;   // a mod being deleted (remove); no mod's own folder has a dot name (sanitizeName)
             File manifest = new File(k, "mod.json");
             if (!manifest.isFile()) continue;
-            Mod m = new Mod(k);
-            try { readJson(manifest, m); } catch (IOException e) { continue; }   // a manifest that fails to parse is skipped, not a crash
-            if (m.name == null || m.name.isEmpty()) m.name = k.getName();
-            if (m.kind == null) m.kind = KIND_FILES;
-            m.savedOrder = m.order;
-            out.add(m);
+            Mod m = read(k);
+            if (m != null) out.add(m);
         }
         out.sort(Comparator.comparingInt((Mod m) -> m.order).thenComparing(m -> m.dir.getName()));
         normalizeOrder(out);
         return out;
+    }
+
+    /** One mod's manifest; null when its folder has none or it fails to parse (skipped, not a crash) */
+    static Mod read(File dir) {
+        Mod m = new Mod(dir);
+        try { readJson(new File(dir, "mod.json"), m); } catch (IOException e) { return null; }
+        if (m.name == null || m.name.isEmpty()) m.name = dir.getName();
+        if (m.kind == null) m.kind = KIND_FILES;
+        m.savedOrder = m.order;
+        return m;
     }
 
     /** Renumbers 0..n-1 in list order, without touching anything on disk (the in-memory order {@link #list} always returns) */
@@ -152,6 +158,28 @@ public final class ModStore {
         List<Mod> mods = list(modsRoot, titleId);
         mods.sort(Comparator.comparingInt((Mod m) -> folderNames.contains(m.dir.getName()) ? folderNames.indexOf(m.dir.getName()) : folderNames.size()));
         saveOrder(mods);
+    }
+
+    /** A mod that was just added takes an older install's place: that one's folder goes, its place in the order and its switch are the new one's, and the new one has the
+     *  name it would have had alone. Off the UI thread (the old one's files can be GBs). Its folder's name in the end */
+    public static String takePlace(File modsRoot, String titleId, String newFolder, String oldFolder, String name, DeleteProgress progress) throws IOException {
+        Mod old = read(new File(gameDir(modsRoot, titleId), oldFolder));
+        remove(modsRoot, titleId, oldFolder, progress);
+        File dir = new File(gameDir(modsRoot, titleId), newFolder), to = new File(gameDir(modsRoot, titleId), freeName(modsRoot, titleId, name));
+        if (!sanitizeName(name).equals(newFolder) && to.getName().equals(sanitizeName(name)) && dir.renameTo(to)) dir = to;
+        Mod m = read(dir);
+        if (m == null) throw new IOException("the mod's folder has no manifest");
+        m.name = dir.getName();
+        if (old != null) m.enabled = old.enabled;
+        save(m);
+        if (old != null) {
+            List<Mod> l = list(modsRoot, titleId);
+            List<String> order = new ArrayList<>();
+            for (Mod x : l) if (!x.dir.getName().equals(dir.getName())) order.add(x.dir.getName());
+            order.add(Math.min(old.order, order.size()), dir.getName());
+            setOrder(modsRoot, titleId, order);
+        }
+        return dir.getName();
     }
 
     /** Enables/disables a mod by folder name and persists it; does not reorder */
@@ -384,7 +412,7 @@ public final class ModStore {
         b.append("}\n");
         File tmp = new File(f.getPath() + ".tmp");
         Files.write(tmp.toPath(), b.toString().getBytes(StandardCharsets.UTF_8));
-        if (!tmp.renameTo(f)) throw new IOException("could not write " + f);
+        Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);   // (a rename over a file fails on Windows, where this class is tested too)
     }
 
     /** A JSON string field's value, unescaped for the two sequences {@code mod.json} ever needs ({@code \"} and {@code \\}); null when the key is absent

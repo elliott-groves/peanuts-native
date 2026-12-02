@@ -10,7 +10,7 @@
 #   since      optional: the release a game first ships in ("0.1.6"); while peanuts/VERSION is older, the README counts it as coming
 #              in that release and marks its row. Empty: it shipped in an earlier release
 #   contributors  optional: the GitHub accounts, comma-separated, of the community members who brought the game or a supported update
-#              of it to Peanuts Native; the README's Contributor column shows each with a star and a badge. Empty: none listed
+#              of it to Peanuts Native; the README's Brought by column has a badge for each. Empty: none listed
 01006BB00C6F0000	The Legend of Zelda: Link's Awakening		yes
 01008CF01BAAC000	The Legend of Zelda: Echoes of Wisdom		yes
 010055D009F78000	Fire Emblem: Three Houses		yes
@@ -162,3 +162,5 @@
 010021A0197BA000	PICROSS S9		no	0.1.10	zeedif
 010089701567A000	PICROSS S GENESIS & Master System edition		no	0.1.10	zeedif
 0100F8D01A06E000	ASTLIBRA Revision		no	0.1.10	ydorb-design
+0100A00019DE0000	Hades II		no	0.1.10	
+010008301AA96000	Tiebreak: Official Game of the ATP and WTA		no	0.1.10	

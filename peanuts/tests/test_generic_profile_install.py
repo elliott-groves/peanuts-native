@@ -67,7 +67,7 @@ public class AssetFileDescriptor implements Closeable {
     public void close() {}
 }''',
             'dev/nxnative/android/BuildConfig.java': '''package dev.nxnative.android;
-public class BuildConfig { public static boolean NX_GENERIC_HOST = true; public static String NX_KITS = "bundled", VERSION_NAME = "0.1.10", NX_KITS_KEY = ""; }''',
+public class BuildConfig { public static boolean NX_GENERIC_HOST = true; public static String NX_KITS = "bundled", VERSION_NAME = "0.1.10", NX_KITS_KEY = ""; public static boolean NX_MOD_KITS = true; }''',
             'Check.java': '''import android.content.Context;
 import dev.peanuts.build.GenericProfile;
 import dev.nxnative.android.BuildConfig;
@@ -115,14 +115,36 @@ public class Check {
         Files.write(override, new byte[]{5});
         GenericProfile.envLines(c, "title", pack.toFile());
         assert Files.readAllBytes(mod)[0] == 5;
-        // a pack a remote APK built keeps its build kit's play files (<pack>/kit/): those, not the APK's; a mod's own profile.bin still comes first
+        // a pack a remote APK built keeps its build kit's play files (<pack>/kit/)
         Path built = Files.createDirectories(Path.of("built/kit"));
-        Files.write(built.resolve("profile.bin"), new byte[]{8});
+        byte[] own = {'P', 'N', 'R', 'P', 1, 0, 0, 0, 10}, kept = {'P', 'N', 'R', 'P', 1, 0, 0, 0, 20}, later = {'P', 'N', 'R', 'P', 2, 0, 0, 0, 30};
+        c.profile = own;
+        c.pm.lastUpdateTime++;
+        Files.write(built.resolve("profile.bin"), kept);
         Files.write(built.resolve("pairs.bin"), new byte[16]);
+        // ... and a later bundled APK plays with its own, whatever the pack kept
+        List<String> bundled = GenericProfile.envLines(c, "title", built.getParent().toFile());
+        assert Arrays.equals(Files.readAllBytes(file(bundled.get(0))), own) && Arrays.equals(Files.readAllBytes(file(bundled.get(2))), pairs) : bundled;
+        BuildConfig.NX_KITS = "remote";
         List<String> kit = GenericProfile.envLines(c, "title", built.getParent().toFile());
-        assert file(kit.get(0)).equals(built.resolve("profile.bin")) && kit.get(1).equals("DM_PROFILE_SEED=") && kit.get(3).equals("DM_PROFILE_PROGRAMS=") : kit;
+        assert file(kit.get(0)).equals(built.resolve("profile.bin")) && kit.get(1).equals("DM_PROFILE_SEED=") && file(kit.get(2)).equals(built.resolve("pairs.bin"))
+                && kit.get(3).equals("DM_PROFILE_PROGRAMS=") : kit;
+        // a newer remote APK whose host reads another form of the profile: its own profile, the kept pairs, so the game starts without a download
+        c.profile = later;
+        c.pm.lastUpdateTime++;
+        List<String> newer = GenericProfile.envLines(c, "title", built.getParent().toFile());
+        assert Arrays.equals(Files.readAllBytes(file(newer.get(0))), later) && file(newer.get(2)).equals(built.resolve("pairs.bin")) : newer;
+        Files.write(built.resolve("profile.bin"), new byte[]{'P', 'N'});   // a cut one
+        assert Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "title", built.getParent().toFile()).get(0))), later);
+        // a mod's own profile.bin still comes first
         Files.write(built.getParent().resolve("profile.bin"), new byte[]{9});
         assert Files.readAllBytes(file(GenericProfile.envLines(c, "title", built.getParent().toFile()).get(0)))[0] == 9;
+        // a pack a bundled APK built, in a remote one without its kit and without network: the APK's own profile, and the list the bundled APK made
+        Path before = Files.createDirectories(Path.of("before"));
+        List<String> moved = GenericProfile.envLines(c, "title", before.toFile());
+        assert Arrays.equals(Files.readAllBytes(file(moved.get(0))), later) && Arrays.equals(Files.readAllBytes(file(moved.get(2))), pairs) : moved;
+        assert GenericProfile.envLines(c, "never", before.toFile()).get(2).equals("DM_PROFILE_PAIRS=");   // never started there: no list, and it starts
+        BuildConfig.NX_KITS = "bundled";
         BuildConfig.NX_GENERIC_HOST = false;
         assert GenericProfile.envLines(c, "title", pack.toFile()).isEmpty();
     }
@@ -141,5 +163,6 @@ public class Check {
                 z.writestr('dm/games/title/shader_pairs.tsv', '# vertex\tpixel\n00000000000000aa\t00000000000000bb\n')
             (work / 'expected.pairs').write_bytes(bytes.fromhex('00000000000000aa00000000000000bb' '00000000000000bb00000000000000aa'))
             build = ROOT / 'android/app/src/main/java/dev/peanuts/build'
-            subprocess.run(['javac', '-d', '.', *sources, *(build / n for n in ('GenericProfile.java', 'ProfilePairs.java', 'Kits.java', 'BuildListener.java', 'BuildLogBundle.java', 'BuildLog.java'))], cwd=work, check=True)
+            subprocess.run(['javac', '-d', '.', *sources, *(build / n for n in ('GenericProfile.java', 'ProfilePairs.java', 'Kits.java', 'ModKits.java', 'KitNotes.java', 'BuildListener.java', 'BuildLogBundle.java', 'BuildLog.java')),
+                            *(build.parent / 'mods' / n for n in ('ModPort.java', 'PortInstall.java', 'ModStore.java', 'Bflan.java', 'Bflyt.java', 'Bntx.java', 'Msbt.java', 'Sarc.java'))], cwd=work, check=True)
             subprocess.run(['java', '-ea', 'Check'], cwd=work, check=True)

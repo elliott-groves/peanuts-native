@@ -187,8 +187,6 @@ public final class Library {
     private LinearLayout stage;          // Row and Carousel: the strip and its facts, between the tabs and the key bar (stageBox)
     private boolean stageLocked;         // the stage holds the page at its top (stageBox; let go when even the least cover does not fit, fit)
     private LinearLayout keyBar;         // Row and Carousel on a wide screen with a controller: what A and Y do, at the bottom as on a console's home
-    private View tint;                   // Row and Carousel: the page tinted with the chosen cover's colour (in the page's frame, under the column)
-    private int tintColor, tintEnd;   // the tint's two colours now: the cover's top left and its bottom right, over the page's own
     // ---- What a rebuild keeps (the grid is torn down and built again by every render that changes something) ----
     private String shown;   // the signature of what the box shows now (see render); null: build it again whatever it would be
     private final Map<String, View> keyed = new HashMap<>();   // the library's own focusable views by a key that outlives a rebuild ("cover:<title ID>", "chip:<filter>", "find", "hidden")
@@ -392,6 +390,7 @@ public final class Library {
     }
 
     private static Tools headerTools;
+    private static View updateB;
 
     /**
      * The header's buttons in three groups, a wider gap between them: the library's (Find, Sort, View), the builds' (Build all, Screens off: each only while it
@@ -401,7 +400,7 @@ public final class Library {
         Tools t = headerTools;
         if (t == null) return;
         View prev = null;
-        for (View v : new View[] {t.row, t.buildAll, screensOffB}) {
+        for (View v : new View[] {t.row, t.buildAll, updateB, screensOffB}) {
             if (v == null || v.getVisibility() != View.VISIBLE || !(v.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) continue;
             ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) v.getLayoutParams();
             lp.setMarginStart(prev == null ? 0 : PUi.dp(v.getContext(), prev == t.row ? 22 : 10));
@@ -411,6 +410,7 @@ public final class Library {
         if (prev != null) ((ViewGroup.MarginLayoutParams) prev.getLayoutParams()).setMarginEnd(PUi.dp(prev.getContext(), 22));   // then FAQ and Settings
         if (t.row.getParent() instanceof View) ((View) t.row.getParent()).requestLayout();
         if (screensOffB != null) screensOffB.requestLayout();
+        if (updateB != null) updateB.setLayoutParams(updateB.getLayoutParams());   // it comes after the first layout: its start and end margins are read again
     }
 
     /** Runs on the library of this activity, when it has one */
@@ -432,6 +432,8 @@ public final class Library {
         bar.setGravity(Gravity.TOP);
         bar.addView(headerTools.row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         bar.addView(headerTools.buildAll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        updateB = UpdateHint.button(a, Library::spaceHeader);   // a newer version of the app, where its download is
+        bar.addView(updateB, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return bar;
     }
 
@@ -442,8 +444,22 @@ public final class Library {
      */
     public static LinearLayout homeHeader(LinearLayout header) {
         plainText(header);
+        oneLine(header);
         Themes.markIn(header);   // the app's mark in the chosen theme
         return header;
+    }
+
+    /** The app's name on one line, smaller when the header's buttons leave it less room (a phone held upright with the update's button) */
+    private static boolean oneLine(View v) {
+        if (v instanceof TextView && v.isAccessibilityHeading()) {
+            TextView t = (TextView) v;
+            int max = Math.round(t.getTextSize());
+            t.setMaxLines(1);
+            t.setAutoSizeTextTypeUniformWithConfiguration(Math.min(max - 1, PUi.dp(t.getContext(), 13)), max, 1, android.util.TypedValue.COMPLEX_UNIT_PX);
+            return true;
+        }
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) if (oneLine(((ViewGroup) v).getChildAt(i))) return true;
+        return false;
     }
 
     private static void plainText(View v) {
@@ -1463,7 +1479,6 @@ public final class Library {
         hadNote = note != null;
         if (last != null && docked() && !HomeViews.shelf(view) && filter != BUILDING) PUi.add(box, continueCard(last), 6);   // a phone upright: a card over the games
         int firstRow = box.getChildCount();   // the grid's first row in the box (Motion.enterRows)
-        if (filter == BUILDING || show.isEmpty()) untint();   // the other views keep the chosen game's colours (tint)
 
         // the Building filter: the full cards, two per row
         if (filter == BUILDING) {
@@ -2047,7 +2062,6 @@ public final class Library {
         chosenId = k.r.id();
         Haptics.play(v, Haptics.Word.TICK);
         fillPane(k, true);
-        tint(k.r);
         bottom(k.r, k.tap, k.hold);
     }
 
@@ -2376,7 +2390,7 @@ public final class Library {
             if (nameView != null) nameView.setTextColor(PUi.col(a, f ? R.color.bn_banana : nameColor));   // at once: a colour animation would redraw the text every frame
             noteFocus(key, f);
             Motion.focus(tile, f, restoring);
-            if (f) { chosenId = r.id(); bottom(r, k.tap, k.hold); tint(r); if (split) fillPane(k, true); }
+            if (f) { chosenId = r.id(); bottom(r, k.tap, k.hold); if (split) fillPane(k, true); }
             nameBar(k, f);
         });
         track(cover, key, tile);
@@ -2487,7 +2501,7 @@ public final class Library {
         String key = "cover:" + r.id();
         row.setOnFocusChangeListener((v, f) -> {
             noteFocus(key, f);
-            if (f) { chosenId = r.id(); bottom(r, k.tap, k.hold); tint(r); if (split) fillPane(k, true); }
+            if (f) { chosenId = r.id(); bottom(r, k.tap, k.hold); if (split) fillPane(k, true); }
         });
         track(row, key, k.tile);
         bind(row, k, k.tile);
@@ -2530,7 +2544,6 @@ public final class Library {
                 chosenId = k.r.id();
                 fillFacts(k);
                 if (made[0].isFocused() || byUser) bottom(k.r, k.tap, k.hold);
-                tint(k.r);
             }
             @Override public void tap(int i) {
                 if (i < 0 || i >= ks.size()) return;
@@ -2593,7 +2606,6 @@ public final class Library {
         }
         unclip(sh);
         fillFacts(ks.get(at));
-        tint(show.get(at));
         fit(sh, view, beside, upright ? big : Math.round(content * (carousel ? 0.34f : 0.36f)));
     }
 
@@ -2860,62 +2872,6 @@ public final class Library {
         return b;
     }
 
-    // ---- Carousel: the page tinted with the chosen cover ----
-
-    private final Map<String, int[]> coverColors = new HashMap<>();
-    private android.animation.ValueAnimator tintAnim;
-
-    /**
-     * Home takes on the chosen game's colours, as a console's home does: the cover's top left and bottom right, softened into the page's own colour, as a
-     * gradient across the page. It crossfades from the last game's (320 ms; at once with Motion reduced or off). Row and Carousel follow the strip, Grid,
-     * Compact and Covers the cover a controller is on
-     */
-    private void tint(Row r) {
-        android.widget.ScrollView page = page();
-        if (page == null) return;
-        int bg = PUi.col(a, R.color.bn_bg);
-        int[] c = coverColors.get(r.id());
-        Bitmap bm = icons.get(r.id());
-        if (c == null && bm != null) {
-            Bitmap two = Bitmap.createScaledBitmap(bm, 2, 2, true);
-            c = new int[] {two.getPixel(0, 0), two.getPixel(1, 1)};
-            coverColors.put(r.id(), c);
-        }
-        int top = c == null ? bg : mix(bg, c[0], 0.34f), end = c == null ? bg : mix(bg, c[1], 0.24f);
-        if (tint != page) { tint = page; tintColor = bg; tintEnd = bg; }
-        int fromTop = tintColor, fromEnd = tintEnd;
-        tintColor = top; tintEnd = end;
-        if (!Motion.on() || (fromTop == top && fromEnd == end)) { page.setBackground(backdrop(top, end, bg)); return; }
-        if (tintAnim != null) tintAnim.cancel();   // the D-pad held: one crossfade at a time
-        android.animation.ValueAnimator x = android.animation.ValueAnimator.ofFloat(0f, 1f);
-        tintAnim = x;
-        x.setDuration(320);
-        x.addUpdateListener(v -> {
-            if (tint != page) return;
-            float f = (float) v.getAnimatedValue();
-            page.setBackground(backdrop(mix(fromTop, top, f), mix(fromEnd, end, f), bg));
-        });
-        x.start();
-    }
-
-    /** The tint's first colour at the top left, its second through the middle, the page's own colour at the bottom right; a little see-through, so the
-     *  drifting peanuts still show */
-    private static Drawable backdrop(int top, int end, int bg) {
-        return new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {(top & 0x00FFFFFF) | 0xCC000000, (end & 0x00FFFFFF) | 0x9C000000, (bg & 0x00FFFFFF) | 0x60000000});
-    }
-
-    private void untint() {
-        if (tint instanceof android.widget.ScrollView) tint.setBackground(null);
-        tint = null;
-    }
-
-    private static int mix(int x, int y, float t) {
-        int r = Math.round(((x >> 16) & 255) + (((y >> 16) & 255) - ((x >> 16) & 255)) * t);
-        int g = Math.round(((x >> 8) & 255) + (((y >> 8) & 255) - ((x >> 8) & 255)) * t);
-        int b = Math.round((x & 255) + ((y & 255) - (x & 255)) * t);
-        return 0xFF000000 | (r << 16) | (g << 8) | b;
-    }
-
     // ---- The view, the buttons, the dock ----
 
     /** The page's scroll view (MainActivity's page) and its frame, where the dock, the name bar and the view's name float */
@@ -3095,6 +3051,7 @@ public final class Library {
                     : r.title != null && r.title.status == LibraryScanner.Status.READY ? r.title.packDir : null;
             if (pack != null) packs.put(id, pack);
         }
+        SmallerApp.offer(a, ids, packs);   // the first start after an update from an app that carried the tables
         dev.peanuts.build.KitsAhead.library(a, ids, packs);   // a new game's kit comes now, the others with the daily check; the manifest once a start
         new Thread(() -> {
             Map<String, String> fixes = new HashMap<>();
@@ -3109,15 +3066,36 @@ public final class Library {
         }, "kits-fixes-home").start();
     }
 
+    /** Use a kit file…: which file it is and where it comes from, then the file picker (a phone without internet, or a player who does not want downloads) */
+    private static void kitFile(Activity a, String titleId, Runnable taken) {
+        String name = dev.peanuts.build.Kits.fileName(a, titleId);
+        if (name == null) { KitImportUi.pick(a, taken); return; }
+        new AlertDialog.Builder(a).setTitle("Use a kit file")
+                .setMessage("Download " + name + " on another device, copy it to this one, then pick it here. It is in the release called kits on Peanuts Native's GitHub page.")
+                .setPositiveButton("Pick the file", (d, w) -> KitImportUi.pick(a, taken))
+                .setNeutralButton("Open that page", (d, w) -> {
+                    try { a.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(KITS_PAGE))); }
+                    catch (RuntimeException e) { Toast.makeText(a, "This device has no browser.", Toast.LENGTH_LONG).show(); }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private static final String KITS_PAGE = "https://github.com/igawa6/peanuts-native/releases/tag/kits";
+
     /** The cover's question about a newer build kit (Kits.fix): rebuild now (the build keeps what did not change), or play the game as it is built */
     private void askKitFix(Row r) {
-        AlertDialog.Builder d = new AlertDialog.Builder(a).setTitle("A fix for " + r.name() + " is ready")
-                .setMessage("Build kit " + dev.peanuts.build.Kits.rev(a, r.id()) + " changes how " + r.name() + " is built. Rebuild now keeps what did not change. "
-                        + "Your game files and saves stay as they are.")
+        String now = dev.peanuts.build.Kits.version(a, r.id());
+        String what = "Build kit " + now + " changes how " + r.name() + " is built. Rebuild now keeps what did not change. Your game files and saves stay as they are.";
+        LinearLayout wrap = new LinearLayout(a);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        PUi.add(wrap, PUi.body(a, what), 0);
+        java.util.List<dev.peanuts.build.KitNotes.Version> h = dev.peanuts.build.Kits.history(a, r.id());
+        if (!h.isEmpty() && h.get(0).version.equals(now)) PUi.add(wrap, KitsUi.version(a, null, null, h.get(0).notes, false), 10);
+        AlertDialog.Builder d = PUi.sheet(a, "A fix for " + r.name() + " is ready", wrap)
                 .setPositiveButton("Rebuild now", (x, w) -> resumeBuild(r.title))
                 .setNegativeButton("Play now", (x, w) -> { PeanutsPrefs.kitFixSeen(a, r.id(), today()); if (r.game != null) play(r); else render(); });
-        if (!dev.peanuts.build.Kits.history(a, r.id()).isEmpty())
-            d.setNeutralButton("What's new", (x, w) -> KitsUi.history(a, r.id(), r.name(), dev.peanuts.build.Kits.keptRev(r.title != null ? r.title.packDir : null)));
+        if (!h.isEmpty())
+            d.setNeutralButton("What's new", (x, w) -> KitsUi.history(a, r.id(), r.name(), dev.peanuts.build.Kits.keptVersion(r.title != null ? r.title.packDir : null)));
         d.show();
     }
 
@@ -3454,7 +3432,7 @@ public final class Library {
                                 if (dev.peanuts.build.Kits.allow(a, true)) dev.peanuts.build.KitsAhead.schedule(a);
                                 resumeBuild(t);
                             });
-                    right = PUi.button(a, "Use a kit file…", PUi.Kind.SOFT, Haptics.on(Haptics.Word.CLICK, v -> KitImportUi.pick(a, () -> resumeBuild(t))));
+                    right = PUi.button(a, "Use a kit file…", PUi.Kind.SOFT, Haptics.on(Haptics.Word.CLICK, v -> kitFile(a, t.titleId, () -> resumeBuild(t))));
                     break;
                 case BuildListener.STALLED:
                 case BuildListener.CANCELLED:

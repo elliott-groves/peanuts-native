@@ -158,6 +158,22 @@ Later, add or remove folders in Settings › Library. **Rescan** reads them agai
 
 The first build of a game needs its build kit, a small file with the game's shader list and fixes (usually under 1 MB), from the Peanuts Native releases on GitHub. The app asks first: nothing is downloaded until you tap **Allow downloads** on the build card, or turn on **Download build kits** in Settings › App › **Build kits**. After that the app keeps the kits of your games ready on Wi-Fi, so a build starts at once and works without internet. A kit holds data only, never code, and the app takes the releases' list of kits only when it carries their signature. GitHub sees your IP address and which game's kit was downloaded, as it does for app updates. No files, keys or saves are sent. Playing never needs the internet. To build without it, download the kit on another device from the releases page and pick it with **Use a kit file…**.
 
+### How do I update the app, and what happens to my games?
+
+The app asks GitHub at each start. A newer version opens its page once, and a button in Home's header and Settings › App › **App update** lead back to it. **Update** downloads it, checks it and hands it to Android, which asks before it installs. Games, builds, saves, mods and settings stay. Nothing is downloaded or installed on its own.
+
+- **The download stopped:** tap **Go on**. It continues where it stopped, also after the app or the device was closed. On mobile data the app asks first.
+- **A game or a build is running:** installing closes the app, so close the game or wait for the build first.
+- **Not enough space:** the update needs about twice its size for a moment. The message says how much is missing.
+- **Signed by someone else, or it does not fit the installed app:** the file is not from the same source as your app, and it was not installed. Get it from the project's releases page. Do not uninstall the app to get around it, that can delete your saves.
+- **GitHub limits downloads:** GitHub allows a number of requests an hour for each address, and some networks share one. The message says when to try again.
+
+Android does not install an older version over a newer one.
+
+### Do my built games play after the app got smaller?
+
+Yes. From a version that carried the tables of all games to one that downloads build kits, games that are built keep playing without a kit and without internet. The app asks once whether to download the kits of your games; without a yes each build asks. Android does not install an older version over a newer one.
+
 ### Where does the app look for my games?
 
 In every folder listed in Settings › Library: each **Game folder**, **Update and DLC folder** and **Build folder**, each up to two folders deep. It finds `.nsp`, `.xci`, `.nsz`, `.xcz` and `.nup` files and dump folders: in the dump tools' layout (`base/`, `updates/<version>/`), in the console's layout as OunceCake serves it (`base/program/0/`), and one version's folder (`exefs` and `romfs` at its top). A dump folder's version is its `updates/<version>/`, else the version its `main` was built for, so a game updated on a PC shows as that update. Build prepares a dump from `base/` or `updates/<version>/`: for one version's folder, make a folder named `base` in it and move `exefs` and `romfs` there. Updates and DLC are matched to their game by title ID, wherever they are in those folders. A file deeper than two folders is not found: move it up, or point the folder setting at it. Mods for other emulators are skipped: folders named `mods`, `load` or `atmosphere`, and one version's folder whose `exefs` lacks the game's `main`, `main.npdm` or `sdk` (a mod may bring its own `main`, never `sdk`). To use a mod here, add it on the game's page, see [Mods](#mods).
@@ -301,6 +317,8 @@ The games tested for 0.1.1 were Link's Awakening, Echoes of Wisdom, Fire Emblem:
 0.1.10 also adds Paper Mario: The Thousand-Year Door, TRIANGLE STRATEGY, DEAD OR ALIVE Xtreme 3 Scarlet, K-Pop Rising - Dream to Shine and six PICROSS games (S2, S5, S8, S, S4 and S6). Contributors played each on an Adreno phone, the PICROSS games for only a few puzzles and on Qualcomm's own driver alone. Use Turnip for TRIANGLE STRATEGY and K-Pop Rising: Qualcomm's own driver draws them wrong.
 
 0.1.10 also adds four more PICROSS games (S3, S7, S9 and the GENESIS & Master System edition) and ASTLIBRA Revision. Contributors played each on an Adreno phone, the PICROSS games for only a few puzzles on Qualcomm's own driver alone, ASTLIBRA Revision for about 20 minutes on both Qualcomm's own driver and Turnip.
+
+0.1.10 also adds Hades II and Tiebreak: Official Game of the ATP and WTA, both played on an AYN Thor with a Turnip driver.
 
 The 0.1.5 verification build was checked on an AYN Thor with Turnip v26.2.0 R5. Demon Slayer 2 reached the playable rooftop fight against Daki at about 30 fps. Tears of the Kingdom reached the opening cave and responded to movement. Kirby and the Forgotten Land prepared all 418 pipeline keys on its first launch, then reused the cache on relaunch. The other six additions have earlier, game-specific device checks.
 
@@ -875,7 +893,7 @@ The catalog is read from the internet each time. Offline:
 
 Local mods only: `romfs` file replacements, cheats, `exefs` code and IPS patches (in `exefs_patches`, or beside the code in `exefs`). The emulators' `.pchtxt` text patches in `exefs` work as they are, without turning them into IPS first: the app applies their `@enabled` patches to the build their `@nsobid-` line names. The app downloads nothing and has no mod catalog.
 
-A mod whose code is made for a 32-bit version of a game cannot run, because the app plays only the games' 64-bit versions; the app refuses it and says why. A mod the game's profile has a port for installs as that port lays it out, without its code. Mario Kart 8 Deluxe has one for CTGP Deluxe 1.1.1 (support by davdxpx): add the download as it comes from ctgpdx.com, and its tracks race in 4.0.1's cups ([the game's note](../../dm/games/0100152000022000/README.md#ctgp-deluxe-android)).
+A mod whose code is made for a 32-bit version of a game cannot run, because the app plays only the games' 64-bit versions; the app refuses it and says why. A mod the game's profile has a port for installs as that port lays it out, without its code. Mario Kart 8 Deluxe has one for CTGP Deluxe 1.1.1 (support by davdxpx): add the download as it comes from ctgpdx.com, and its tracks race in 4.0.1's cups. Its conversion is a mod kit with a version of its own: the app gets the kit when you add the mod, and Mods & Cheats shows it, with What's new, and updates it when you say so. CTGP Deluxe added by an earlier version of the app is converted where it is: Mods & Cheats and Play offer it ([the game's note](../../dm/games/0100152000022000/README.md#ctgp-deluxe-android)).
 
 A mod for one of the game's DLC keeps its files in a folder named after the DLC's title ID (for Fire Emblem: Three Houses `010055D009F78000`, its second DLC is `010055D009F79002`). The app installs those files for that DLC, and the mod's row says **DLC 2 files**. They are read when the game opens that DLC, never in place of the game's own files. A mod installed before this change with such a folder was laid over the game's files: delete it and add it again.
 
@@ -914,7 +932,15 @@ Once it reads **Ready**, every start of the game uses the mods that are on: the 
 
 Open the game's page › **Mods & Cheats**. Cheats that come with the app are listed there. **Add** takes a cheat file (`.txt`), a `.zip` or a folder, in the Atmosphère, Eden, Yuzu or Ryujinx layout. Each cheat has a switch; a switch works at once while the game runs and is kept for its next start. A file made for another game is refused, and one for another version of the game asks first.
 
+To take your cheats with you, tap the name they were added under and pick **Save as a ZIP**. It holds your files as you added them, in Atmosphère's folders (`atmosphere/contents/<title ID>/cheats/<build ID>.txt`), for your Switch or for **Add** on another device.
+
 While you play, the quick menu has **Cheats** and **Mods** tabs with the same switches, each with its state (**Running**, the buttons it waits for, **Not possible here** or **Next start**). A cheat that sets a number has a field to change it; the cheat file itself is never changed. Settings › App › **Mods tab** turns the tabs off.
+
+### What happens to my cheats after a game update?
+
+A cheat file is for one version of the game. While **Mods & Cheats** is open on that version, Peanuts notes the code around each cheat's place (**Getting ready for game updates.**). After an update, open **Mods & Cheats** once: Peanuts looks each place up in the new version, and a cheat runs there only where the code is the code it was made for. Such a cheat reads **Moved**. The others are listed, off, with the reason. To keep one cheat to the version it was made for, hold it (or press **Y** on it) and pick **Only for** that version.
+
+Your cheat files are never changed or deleted by this. A file for the new version is always used as it is.
 
 ## Troubleshooting
 

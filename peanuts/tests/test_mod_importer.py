@@ -1,5 +1,6 @@
 """ModImporter's layout normalizer (Atmosphere / Yuzu-Eden "load" / bare) and its mod ports (ModPort), plain-Java javac/java, same pattern as
-test_runtime_shader_map.py."""
+test_runtime_shader_map.py. PortFormats runs android/app/src/jvmtest's ModPortJvmTest: MSBT labels, BNTX textures, BFLAN texture pattern keys and BFLYT text panes added
+(each written back byte for byte when nothing is added), the cup and track rows, the install's edits."""
 import shutil
 import struct
 import subprocess
@@ -12,9 +13,12 @@ SRCS = [
     REPO / 'android/app/src/main/java/dev/peanuts/mods/ModStore.java',
     REPO / 'android/app/src/main/java/dev/peanuts/mods/ModImporter.java',
     REPO / 'android/app/src/main/java/dev/peanuts/mods/ModPort.java',
+    REPO / 'android/app/src/main/java/dev/peanuts/mods/PortInstall.java',
     REPO / 'android/app/src/main/java/dev/peanuts/mods/Sarc.java',
     REPO / 'android/app/src/main/java/dev/peanuts/mods/Msbt.java',
     REPO / 'android/app/src/main/java/dev/peanuts/mods/Bntx.java',
+    REPO / 'android/app/src/main/java/dev/peanuts/mods/Bflan.java',
+    REPO / 'android/app/src/main/java/dev/peanuts/mods/Bflyt.java',
 ]
 
 
@@ -406,6 +410,9 @@ move	romfs/Audio/pBGM_CT_09_N.bfstm	romfs/Audio/pBGM_SlotZ_N.bfstm
         self.assertEqual(out, 'ok: Track Pack files')
         m = self.mod_dir('Track Pack')
         files = sorted(str(p.relative_to(m)).replace('\\', '/') for p in m.rglob('*') if p.is_file())
+        # beside the mod: what a later version of its kit needs (PortInstall), its record and the mod's files the port leaves out, never its code
+        self.assertEqual([f for f in files if f.startswith('.port/')], ['.port/port.tsv', '.port/src/romfs/Course/CT_3F/course_model.szs', '.port/src/romfs/UI/cmn/menu.sarc'])
+        files = [f for f in files if not f.startswith('.port/')]
         self.assertEqual(files, ['mod.json', 'romfs/Audio/pBGM_SlotA_N.bfstm', 'romfs/Course/Slot_A/Course_CT_00.bars', 'romfs/Course/Slot_A/MapObj/obj.bfres',
                                  'romfs/Course/Slot_A/course_model.szs',
                                  'romfs/Course/Slot_B_Summer/course_model.szs', 'romfs/Course/Slot_B_Winter/course_model.szs', 'romfs/UI/cmn/menu/ym_Extra.bntx'])
@@ -445,6 +452,38 @@ move	romfs/Audio/pBGM_CT_09_N.bfstm	romfs/Audio/pBGM_SlotZ_N.bfstm
         self.assertEqual(msbt_texts(out['Menu.msbt']), {'1': 'Start'})
         self.assertEqual((m / 'romfs/Audio/pBGM_SlotB_N.bfstm').read_bytes(), b'other music')
         self.assertFalse((m / 'romfs/Audio/pBGM_SlotC_N.bfstm').exists())
+
+    def test_an_extra_track_without_a_sound_bank_gets_its_bank_tracks(self):
+        base = f'atmosphere/contents/{self.title}/'
+        self.write(base + 'romfs/skyline/plugins/Pack.nro')
+        self.write(base + 'romfs/Course/CT_00/course_model.szs')
+        self.write(base + 'romfs/Course/CT_30/course_model.szs')                           # no bank of its own
+        self.write(base + 'romfs/Course/CT_31/Course_Ex_B.barslist', b'own list')          # its own bank (named as its folder is in the port): stays
+        self.write(base + 'romfs/Course/CT_31/Course.bars', b'own course')
+        self.write(base + 'romfs/Course/CT_32/Course.bars', b'unlisted course')            # no list names it: the bank track's replaces it
+        self.write(base + 'romfs/Course/CT_33/course_model.szs')
+        game = self.root / ('game_%s' % self.staging.name)
+        for track, files in {'Gu_WaterPark': ['Course_Gu_WaterPark.barslist', 'Course_Gu_WaterPark.bars', 'Course.bars'],
+                             'Dsfc_RainbowRoad': ['Course_Dsfc_RainbowRoad.barslist', 'Course.bars']}.items():   # the game's Rainbow Road has no bank file
+            (game / 'Course' / track).mkdir(parents=True)
+            for f in files: (game / 'Course' / track / f).write_bytes(f'{track}/{f}'.encode())
+        recipe = self.PORT + '\n'.join([
+            'move	romfs/Course/CT_30/	romfs/Course/Ex_A/', 'move	romfs/Course/CT_31/	romfs/Course/Ex_B/',
+            'move	romfs/Course/CT_32/	romfs/Course/Ex_C/', 'move	romfs/Course/CT_33/	romfs/Course/Ex_D/',
+            'cup	12301	Icon	Ex_A	Ex_B	Ex_C	Ex_D',
+            'track	Ex_A	12401	-	Gu_WaterPark', 'track	Ex_B	12402	-	Gu_WaterPark',
+            'track	Ex_C	12403	-	Dsfc_RainbowRoad', 'track	Ex_D	12404	-	Gu_Missing',   # a bank track the game does not have: nothing
+        ]) + '\n'
+        self.assertEqual(self.run_import(recipe=recipe, game_romfs=game), 'ok: Track Pack files')
+        course = self.mod_dir('Track Pack') / 'romfs/Course'
+        files = lambda d: {f.name: f.read_bytes() for f in (course / d).iterdir() if 'bars' in f.name}
+        self.assertEqual(files('Ex_A'), {'Course_Ex_A.barslist': b'Gu_WaterPark/Course_Gu_WaterPark.barslist',
+                                         'Course_Gu_WaterPark.bars': b'Gu_WaterPark/Course_Gu_WaterPark.bars',
+                                         'Course_Ex_A.bars': b'Gu_WaterPark/Course_Gu_WaterPark.bars', 'Course.bars': b'Gu_WaterPark/Course.bars'})
+        self.assertEqual(files('Ex_B'), {'Course_Ex_B.barslist': b'own list', 'Course.bars': b'own course'})
+        self.assertEqual(files('Ex_C'), {'Course_Ex_C.barslist': b'Dsfc_RainbowRoad/Course_Dsfc_RainbowRoad.barslist',
+                                         'Course.bars': b'Dsfc_RainbowRoad/Course.bars'})
+        self.assertEqual(files('Ex_D'), {})
 
     def test_a_port_without_the_games_files_still_installs_its_files(self):
         base = f'atmosphere/contents/{self.title}/'
@@ -493,6 +532,22 @@ move	romfs/Audio/pBGM_CT_09_N.bfstm	romfs/Audio/pBGM_SlotZ_N.bfstm
         r = subprocess.run(['java', '-cp', str(self.classes), 'dev.peanuts.mods.ModImporterTest', '--parse'] + recipes,
                            check=True, capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), 'parsed %d' % len(recipes))
+
+
+
+@unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
+class PortFormats(unittest.TestCase):
+    def test_port_formats(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            srcs = [s for s in SRCS if s.name in ('ModPort.java', 'Sarc.java', 'Msbt.java', 'Bntx.java', 'Bflan.java', 'Bflyt.java')]
+            test = REPO / 'android/app/src/jvmtest/java/dev/peanuts/mods/ModPortJvmTest.java'
+            subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes')] + [str(s) for s in srcs] + [str(test)],
+                           check=True, capture_output=True, text=True)
+            (d / 'work').mkdir()
+            r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.peanuts.mods.ModPortJvmTest', str(d / 'work')], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), 'ok')
 
 
 if __name__ == '__main__':
