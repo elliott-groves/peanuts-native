@@ -9,7 +9,7 @@ package dev.peanuts.online;
 public final class OnlineEnv {
     private OnlineEnv() {}
 
-    /** PN_ONLINE, PN_ONLINE_UNVERIFIED and every PN_NEXTENDO_* key (the account, the redirect's addresses, the extra pins, the country) */
+    /** PN_ONLINE, PN_ONLINE_BUILD, PN_ONLINE_UNVERIFIED and every PN_NEXTENDO_* key (the account, the redirect's addresses, the extra pins, the country) */
     public static boolean launcherOnly(String key) {
         return key.startsWith("PN_ONLINE") || key.startsWith("PN_NEXTENDO_");
     }

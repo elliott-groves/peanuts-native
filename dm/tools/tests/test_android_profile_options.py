@@ -67,7 +67,7 @@ class OptionTsv(unittest.TestCase):
         self.assertIn("needs=", gradle)
         # PEANUTS: group= is written as a <key>=<value> token only when set, so an option without a group keeps the 7-field encoding
         self.assertIn("(group ? ['group=' + group] : [])", gradle)
-        self.assertIn("tsvRows(g, 'thermal_cap').isEmpty() ? '' : '1', optionGroupsOf(g)].join", gradle)
+        self.assertIn("tsvRows(g, 'thermal_cap').isEmpty() ? '' : '1', optionGroupsOf(g), onlineVerifiedOf(g)].join", gradle)   # PEANUTS: then the verified online builds
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

@@ -119,6 +119,23 @@ public final class GameEnv {
         return null;
     }
 
+    /**
+     * Each profile of this APK that names builds online play is verified on: {title ID, name, its column} (Profile.onlineVerified, from game.tsv online_verified:
+     * "<version>|<main build ID>", ';' between them), for dev.peanuts.online.Nextendo. Empty when none does, or when Profile cannot be read
+     */
+    public static List<String[]> onlineVerified() {
+        List<String[]> out = new ArrayList<>();
+        try {
+            for (Object p : (List<?>) Upstream.call(Upstream.k("Profile"), null, "all", new Class<?>[0])) {
+                String col = Upstream.str(Upstream.get(p, "onlineVerified"));
+                if (!col.isEmpty()) out.add(new String[] {Upstream.str(Upstream.get(p, "titleId")), Upstream.str(Upstream.get(p, "name")), col});
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Log.w(TAG, "the profiles' verified online builds: " + e);
+        }
+        return out;
+    }
+
     /** text without the line key=value (that exact value: another value is the player's own); text as it is when it has no such line */
     static String without(String text, String key, String value) {
         String t = text == null ? "" : text;

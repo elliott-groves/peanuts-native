@@ -4392,7 +4392,10 @@ takes `envLines()` (`dm/peanuts/net/README.md`, "The account").
 
 | File | Hunks | Change | Marker |
 |---|---|---|---|
-| `android/app/build.gradle` | 2 | `-PnxNextendoClientId` (checked: letters, digits, `_`, `-`) into `BuildConfig.NEXTENDO_CLIENT_ID` | `// PEANUTS` on each line |
+| `android/app/build.gradle` | 4 | `-PnxNextendoClientId` (checked: letters, digits, `_`, `-`) into `BuildConfig.NEXTENDO_CLIENT_ID`; `onlineVerifiedOf` (game.tsv `online_verified`, each `<version>\|<main build ID>` from its build row; a version no build row has stops the build) as the profile line's column 45 | `// PEANUTS` on each line |
+| `android/app/src/main/java/dev/nxnative/android/Profile.java` | 2 | `onlineVerified`, column 45 (read by `dev.peanuts.build.GameEnv.onlineVerified` by name) | `// PEANUTS:` |
+| `dm/tools/tests/test_android_profile_options.py` | 1 | the profile line ends with `onlineVerifiedOf(g)` | `# PEANUTS:` |
+| `dm/games/README.md` | 1 | the `online_verified` key's row | `PEANUTS:` in the row |
 
-`dev.peanuts.build.GameEnv.buildId` (Peanuts' own) reads the build ID the launcher records. Upstream candidate: no (Peanuts' online play).
+`dev.peanuts.build.GameEnv.buildId` and `onlineVerified` (Peanuts' own) read the build ID the launcher records and the profiles' verified builds (rule P5: no game in shared code). Upstream candidate: no (Peanuts' online play).
 

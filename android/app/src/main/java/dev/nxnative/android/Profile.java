@@ -30,6 +30,7 @@ final class Profile {
     boolean vegetationDetail;
     List<Option> options = Collections.emptyList();
     List<OptionGroup> optionGroups = Collections.emptyList();   // PEANUTS: game.tsv option_group rows (build.gradle optionGroupsOf): options shown as one radio choice
+    String onlineVerified = "";   // PEANUTS: game.tsv online_verified (build.gradle onlineVerifiedOf): "<version>|<main build ID>", ';' between; read by dev.peanuts.online by name
     String scenes = "";   // game.tsv scene_scale rows with a scene_scale_palette, then scene_arg rows (build.gradle sceneOf): "name|label|scale|mode" or "name|label|scale|arg|arguments", ';' between them; Game settings › Resolution › Advanced › 3D scene (SceneRes.presets)
     String presets = "";   // game.tsv res_preset rows with their windows' scene_output rows (build.gradle presetsOf): "id|label|window|mode|height|outW|outH|measured", ';' between them; Game settings › Resolution (ResPresets)
     boolean steps;   // game.tsv has fps_steps rows (build.gradle stepsOf): a framework of whole fixed steps a frame, which Hold 60 fps keeps at one (Prefs.steps)
@@ -680,6 +681,7 @@ final class Profile {
             p.fpsRates = c.length > 42 ? c[42] : "";   // PEANUTS: the rates the engine rows hold beyond 60, 30, 20 and 15
             p.thermalCap = c.length > 43 && c[43].equals("1");   // PEANUTS: thermal_cap
             p.optionGroups = parseOptionGroups(c.length > 44 ? c[44] : "");   // PEANUTS: option groups
+            p.onlineVerified = c.length > 45 ? c[45] : "";   // PEANUTS: the builds online play is verified on (Play together)
             out.add(p);
         }
         return Collections.unmodifiableList(out);

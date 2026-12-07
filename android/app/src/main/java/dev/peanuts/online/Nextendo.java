@@ -2,6 +2,7 @@ package dev.peanuts.online;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -14,18 +15,12 @@ import android.util.Log;
 
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -90,7 +85,10 @@ public final class Nextendo {
         return g == null ? "" : g.optString("username", "");
     }
 
-    /** Whether the title can start online now, and why not (contract 2). Reads only what is stored: never the network, fine on the UI thread */
+    /**
+     * Whether the title can start online now, and why not (contract 2). Reads only what is stored: never the network, fine on the UI thread and once per game
+     * of a list. The stored values are decrypted once per change: later calls read a copy kept in this process ({@link #load})
+     */
     public static OnlineStatus status(Context c, String titleId) {
         JSONObject refused = json(load(c, K_REFUSED));
         OnlineStatus.Reason r = null;
@@ -98,7 +96,35 @@ public final class Nextendo {
         String detail = refused == null ? null : refused.optString("words", null);
         long wait = waitLeft(c);
         if (wait > 0) detail = "Nextendo asked to wait " + (wait + 999) / 1000 + " s before asking again";
-        return OnlineStatus.decide(configured(), load(c, K_REFRESH) != null, titleId, buildOf(c, titleId), tokenMsLeft(c), r, detail);
+        return OnlineStatus.decide(configured(), load(c, K_REFRESH) != null, verified(titleId), buildOf(c, titleId), tokenMsLeft(c), r, detail);
+    }
+
+    /** The games online play is verified on, each {title ID, name}, in the profiles' order: what the frontend lists with each game's status */
+    public static String[][] games() {
+        List<String[]> out = new ArrayList<>();
+        for (OnlineStatus.Build b : verified()) {
+            boolean seen = false;
+            for (String[] g : out) seen |= g[0].equals(b.titleId);
+            if (!seen) out.add(new String[] {b.titleId, b.name});
+        }
+        return out.toArray(new String[0][]);
+    }
+
+    private static List<OnlineStatus.Build> verifiedAll;
+    /** Every verified build of this APK's profiles (game.tsv online_verified, read once: the profiles do not change while the app runs) */
+    static synchronized List<OnlineStatus.Build> verified() {
+        if (verifiedAll == null) {
+            List<OnlineStatus.Build> all = new ArrayList<>();
+            for (String[] p : dev.peanuts.build.GameEnv.onlineVerified()) all.addAll(OnlineStatus.parse(p[0], p[1], p[2]));
+            verifiedAll = all;
+        }
+        return verifiedAll;
+    }
+    /** The title's verified builds (empty: online play is not verified for it) */
+    static List<OnlineStatus.Build> verified(String titleId) {
+        List<OnlineStatus.Build> out = new ArrayList<>();
+        if (titleId != null) for (OnlineStatus.Build b : verified()) if (b.titleId.equalsIgnoreCase(titleId)) out.add(b);
+        return out;
     }
 
     /** main's build ID as the launcher records it for the title (PN_BUILD_ID, dev.peanuts.build.GameEnv.ensureBuildId), or null */
@@ -125,8 +151,9 @@ public final class Nextendo {
     }
 
     /**
-     * The environment lines that put one start of the title online (contract 1: PlayMode writes them; dm/peanuts/net reads them): PN_ONLINE=1 and the account,
-     * only when {@link #status} is available, so with a verified build, an account and a game token with at least 4 h left. Otherwise none: the start is offline.
+     * The environment lines that put one start of the title online (contract 1: PlayMode writes them; dm/peanuts/net reads them): PN_ONLINE=1, the verified
+     * build's main build ID (PN_ONLINE_BUILD: the host goes online only for that build) and the account, only when {@link #status} is available, so with a
+     * verified build, an account and a game token with at least 4 h left. Otherwise none: the start is offline.
      * Reads only what is stored (the game's process may call it).
      */
     public static List<String> envLines(Context c, String titleId) {
@@ -134,28 +161,47 @@ public final class Nextendo {
         OnlineStatus s = status(c, titleId);
         if (!s.available()) { Log.i(TAG, "this start is offline: " + s.reason); return out; }
         JSONObject g = gameToken(c);
-        if (g == null) return out;
+        OnlineStatus.Build b = OnlineStatus.match(verified(titleId), buildOf(c, titleId));
+        if (g == null || b == null) return out;
         out.add("PN_ONLINE=1");
+        out.add("PN_ONLINE_BUILD=" + b.main);
         out.add("PN_NEXTENDO_PID=" + g.optLong("pid"));
         out.add("PN_NEXTENDO_TOKEN=" + g.optString("token"));
         return out;
     }
 
     // ---------- sign in / out ----------
-    /** Opens the sign-in page in the browser and waits for its answer on a loopback port; done gets null or why not, on the UI thread */
+    /**
+     * Opens the sign-in page in the browser and waits for its answer on a loopback port; done gets null or why not, on the UI thread. A sign-in still waiting for
+     * the browser (the player backed out of it) is replaced: its port is closed and its done is not called, so Sign in again always opens a new page. A refresh, or
+     * a sign-in past the browser (exchanging its code), is not interrupted: done says so.
+     */
     public static void signIn(Activity a, Consumer<String> done) {
         if (!configured()) { done.accept("this build has no Nextendo application (build it with -PnxNextendoClientId)"); return; }
         if (!launcherProcess(a)) { done.accept("the sign-in runs in the launcher only"); return; }
-        if (!busy.compareAndSet(false, true)) { done.accept("a sign-in or a refresh is already running"); return; }
+        Loopback old = waiting;
+        Thread oldThread = signInThread;
+        if (old == null && busy.get()) { done.accept("a sign-in or a refresh is already running"); return; }
         Context app = a.getApplicationContext();
-        new Thread(() -> {
+        Thread t = new Thread(() -> {
+            if (old != null) {   // the one waiting for the browser ends, quietly
+                old.close(REPLACED);
+                try { if (oldThread != null) oldThread.join(5_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+            if (!busy.compareAndSet(false, true)) { UI.post(() -> done.accept("a sign-in or a refresh is already running")); return; }
             String r;
             try { r = runSignIn(a, app); } catch (Exception e) { r = e.getClass().getSimpleName(); Log.w(TAG, "sign-in: " + e.getClass().getSimpleName()); }
             busy.set(false);
+            if (REPLACED.equals(r)) { Log.i(TAG, "sign-in replaced by a new one"); return; }
             String why = r;
             UI.post(() -> done.accept(why));
-        }, "nextendo-signin").start();
+        }, "nextendo-signin");
+        signInThread = t;
+        t.start();
     }
+    private static final String REPLACED = "replaced by a new sign-in";
+    private static volatile Loopback waiting;      // the sign-in waiting for the browser's answer, or null
+    private static volatile Thread signInThread;   // the last sign-in's thread
 
     /** Forgets the account here, and revokes its refresh token at Nextendo in the background */
     public static void signOut(Context c) {
@@ -171,55 +217,36 @@ public final class Nextendo {
     private static String runSignIn(Activity a, Context app) throws Exception {
         String verifier = random(32), state = random(24);
         String challenge = b64url(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
-        try (ServerSocket server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))) {   // a free port, picked now
-            String redirect = "http://127.0.0.1:" + server.getLocalPort() + "/callback";
-            server.setSoTimeout(SIGN_IN_TIMEOUT_MS);
+        Loopback.Answer ans;
+        String redirect;
+        try (Loopback server = new Loopback()) {   // a free port on 127.0.0.1, picked now
+            redirect = server.redirect();
             Uri url = Uri.parse(BASE + "/api/oauth/authorize").buildUpon()
                     .appendQueryParameter("response_type", "code").appendQueryParameter("client_id", CLIENT_ID)
                     .appendQueryParameter("redirect_uri", redirect).appendQueryParameter("scope", SCOPES)
                     .appendQueryParameter("state", state).appendQueryParameter("code_challenge", challenge)
                     .appendQueryParameter("code_challenge_method", "S256").build();
-            UI.post(() -> a.startActivity(new Intent(Intent.ACTION_VIEW, url)));
-            while (true) {
-                Socket s;
-                try { s = server.accept(); } catch (SocketTimeoutException e) { return "no answer from the browser within 5 minutes"; }
-                Uri cb;
-                try { cb = readCallback(s, state); } finally { s.close(); }
-                if (cb == null) continue;   // /favicon.ico and the like
-                if (cb.getQueryParameter("error") != null) return "Nextendo refused: " + cb.getQueryParameter("error");
-                if (!state.equals(cb.getQueryParameter("state"))) return "the answer did not match this sign-in";
-                String code = cb.getQueryParameter("code");
-                if (code == null) return "no code in Nextendo's answer";
-                synchronized (TOKENS) {
-                    JSONObject t = form("/api/oauth/token", "grant_type=authorization_code&code=" + enc(code) + "&client_id=" + enc(CLIENT_ID)
-                            + "&redirect_uri=" + enc(redirect) + "&code_verifier=" + enc(verifier), "sign-in", app);
-                    if (t == null || t.optString("refresh_token").isEmpty() || t.optString("access_token").isEmpty()) return "Nextendo gave no tokens";
-                    store(app, K_REFRESH, t.getString("refresh_token"));
-                    remove(app, K_REFUSED);
-                    return fetchGameToken(app, t.getString("access_token")) ? null : "signed in, but Nextendo gave no game token" + refusedWords(app);
-                }
-            }
+            waiting = server;
+            UI.post(() -> {
+                try { a.startActivity(new Intent(Intent.ACTION_VIEW, url)); }
+                catch (ActivityNotFoundException e) { server.close(NO_BROWSER); }   // no browser, or it is disabled
+            });
+            try { ans = server.await(state, SIGN_IN_TIMEOUT_MS); }
+            finally { if (waiting == server) waiting = null; }
+        }
+        if (ans.ended != null) return REPLACED.equals(ans.ended) || NO_BROWSER.equals(ans.ended) ? ans.ended
+                : "timeout".equals(ans.ended) ? "no answer from the browser within 5 minutes" : ans.ended;
+        if (ans.error != null) return "Nextendo refused: " + ans.error;
+        synchronized (TOKENS) {
+            JSONObject t = form("/api/oauth/token", "grant_type=authorization_code&code=" + enc(ans.code) + "&client_id=" + enc(CLIENT_ID)
+                    + "&redirect_uri=" + enc(redirect) + "&code_verifier=" + enc(verifier), "sign-in", app);
+            if (t == null || t.optString("refresh_token").isEmpty() || t.optString("access_token").isEmpty()) return "Nextendo gave no tokens";
+            store(app, K_REFRESH, t.getString("refresh_token"));
+            remove(app, K_REFUSED);
+            return fetchGameToken(app, t.getString("access_token")) ? null : "signed in, but Nextendo gave no game token" + refusedWords(app);
         }
     }
-
-    /** The callback's URI (null for any other request), after answering the browser with a short page */
-    private static Uri readCallback(Socket s, String state) throws Exception {
-        s.setSoTimeout(10_000);
-        String line = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8)).readLine();
-        String target = line == null ? null : line.split(" ").length > 1 ? line.split(" ")[1] : null;
-        Uri u = target == null ? null : Uri.parse("http://127.0.0.1" + target);
-        boolean cb = u != null && "/callback".equals(u.getPath()), ok = cb && u.getQueryParameter("code") != null && state.equals(u.getQueryParameter("state"));
-        String page = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"></head>"
-                + "<body style=\"font-family:sans-serif;text-align:center;padding:40px\">"
-                + (ok ? "<h2>Peanuts Native: signed in</h2><p>You can go back to Peanuts Native now.</p>" : cb ? "<h2>Peanuts Native: sign-in not completed</h2>" : "")
-                + "</body></html>";
-        byte[] body = page.getBytes(StandardCharsets.UTF_8);
-        OutputStream o = s.getOutputStream();
-        o.write(((cb ? "HTTP/1.1 200 OK" : "HTTP/1.1 404 Not Found") + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + body.length
-                + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-        o.write(body); o.flush();
-        return cb ? u : null;
-    }
+    private static final String NO_BROWSER = "no browser to sign in with: install or turn on a web browser, then sign in again";
 
     // ---------- tokens (callers hold TOKENS) ----------
     /** A new access token from the refresh token, which Nextendo replaces at each use; null when there is none or Nextendo refused (an expired refresh token signs out) */
@@ -306,13 +333,20 @@ public final class Nextendo {
     // ---------- storage: one small file per value in the app's own files, AES-GCM with a key in the Android Keystore ----------
     // Files, not SharedPreferences: the game's process reads them fresh at each start, while a preferences object keeps the copy it read first
     private static File file(Context c, String k) { return new File(new File(c.getApplicationContext().getFilesDir(), DIR), k); }
+    private static volatile SecretKey secret;   // the Keystore's key, opened once (a failed decryption opens it again)
     private static SecretKey key() throws Exception {
+        SecretKey k = secret;
+        if (k != null) return k;
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
-        if (ks.containsAlias(KEY_ALIAS)) return ((KeyStore.SecretKeyEntry) ks.getEntry(KEY_ALIAS, null)).getSecretKey();
-        KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        g.init(new KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
-        return g.generateKey();
+        if (ks.containsAlias(KEY_ALIAS)) k = ((KeyStore.SecretKeyEntry) ks.getEntry(KEY_ALIAS, null)).getSecretKey();
+        else {
+            KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+            g.init(new KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+            k = g.generateKey();
+        }
+        secret = k;
+        return k;
     }
     private static void store(Context c, String k, String v) throws Exception {
         Cipher ci = Cipher.getInstance("AES/GCM/NoPadding"); ci.init(Cipher.ENCRYPT_MODE, key());
@@ -324,10 +358,32 @@ public final class Nextendo {
             o.getFD().sync();
         }
         if (!tmp.renameTo(f)) throw new java.io.IOException("cannot replace " + f);
+        String st = stamp(f);
+        synchronized (CACHE) { if (st != null) CACHE.put(k, new String[] {st, v}); else CACHE.remove(k); }
     }
+    /**
+     * A stored value, decrypted. Each is decrypted once per change: the copy kept in this process is used while the file is the same one (the same file key,
+     * modification time and size; store() writes a new file and renames it over the old, so a change from either process is a new file). status() is cheap so.
+     */
     private static String load(Context c, String k) {
         File f = file(c, k);
-        if (!f.isFile()) return null;
+        String stamp = stamp(f);
+        if (stamp == null) { synchronized (CACHE) { CACHE.remove(k); } return null; }
+        synchronized (CACHE) { String[] hit = CACHE.get(k); if (hit != null && hit[0].equals(stamp)) return hit[1]; }
+        String v = decrypt(f, k);
+        if (v != null) synchronized (CACHE) { CACHE.put(k, new String[] {stamp, v}); }
+        return v;
+    }
+    private static final java.util.Map<String, String[]> CACHE = new java.util.HashMap<>();   // key → {file stamp, value}
+    private static String stamp(File f) {
+        try {
+            java.nio.file.attribute.BasicFileAttributes a = Files.readAttributes(f.toPath(), java.nio.file.attribute.BasicFileAttributes.class);
+            return a.isRegularFile() ? a.fileKey() + "/" + a.lastModifiedTime().toMillis() + "/" + a.size() : null;
+        } catch (java.io.IOException e) {
+            return null;   // no such file
+        }
+    }
+    private static String decrypt(File f, String k) {
         try {
             String s = new String(Files.readAllBytes(f.toPath()), StandardCharsets.US_ASCII);
             if (s.indexOf(':') < 0) return null;
@@ -336,10 +392,15 @@ public final class Nextendo {
             return new String(ci.doFinal(Base64.decode(s.substring(s.indexOf(':') + 1), Base64.NO_WRAP)), StandardCharsets.UTF_8);
         } catch (Exception e) {   // the key is gone (app data restored on another device): as signed out
             Log.w(TAG, "stored " + k + " unreadable: " + e.getClass().getSimpleName());
+            secret = null;
             return null;
         }
     }
-    private static void remove(Context c, String k) { File f = file(c, k); if (f.exists() && !f.delete()) Log.w(TAG, "cannot remove " + k); }
+    private static void remove(Context c, String k) {
+        synchronized (CACHE) { CACHE.remove(k); }
+        File f = file(c, k);
+        if (f.exists() && !f.delete()) Log.w(TAG, "cannot remove " + k);
+    }
 
     private static String random(int bytes) { byte[] b = new byte[bytes]; new SecureRandom().nextBytes(b); return b64url(b); }
     private static String b64url(byte[] b) { return Base64.encodeToString(b, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP); }
