@@ -80,7 +80,7 @@ The launcher's side is `dev.peanuts.online.Nextendo`, with no UI of its own (Pla
   start is then offline. Only the launcher's process refreshes; the game's process (`:game`) reads what it stored. Every refresh runs under one
   lock, because each one replaces the refresh token. A 429 is honoured: nothing is asked again before its `Retry-After`.
 
-- **The country** (`country`, `PN_NEXTENDO_COUNTRY`): an ISO 3166-1 alpha-2 code, the one chosen or else the phone's, for the flag Mario Kart 8
+- **The country** (`country`, `PN_NEXTENDO_COUNTRY`): an ISO 3166-1 alpha-2 code, the one chosen or else where the device is (`deviceCountry`: the mobile network's country, else the SIM's, else the region of the device's language), for the flag Mario Kart 8
   Deluxe shows by a player's name (`pn_account.c` answers `LoadCachedNintendoAccountInfo` with it). It goes to verified builds only, with the
   account. The player's name is not online play's: games take it from Settings › Users (`DM_USERS`, `hle_account.c`) online and offline.
 

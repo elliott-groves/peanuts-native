@@ -88,16 +88,34 @@ public final class Nextendo {
 
     /**
      * The account's country for online play, an ISO 3166-1 alpha-2 code (PN_NEXTENDO_COUNTRY: the flag Mario Kart 8 Deluxe shows by a player's name; it goes to
-     * verified builds only, with the account): the one chosen, else the phone's, else null. The player's name is not here: games take it from Settings › Users
+     * verified builds only, with the account): the one chosen, else the device's ({@link #deviceCountry}), else null. The player's name is not here: games take
+     * it from Settings › Users
      */
     public static String country(Context c) {
         String cc = load(c, K_COUNTRY);
-        if (cc == null) cc = java.util.Locale.getDefault().getCountry();
+        if (cc == null) cc = deviceCountry(c);
         return cc != null && cc.matches("[A-Z]{2}") ? cc : null;
     }
-    /** Whether a country was chosen (else the phone's is used) */
+    /**
+     * Where the device is, as far as it can tell without a permission: the mobile network's country, else the SIM's, else the region of the device's language
+     * (which is only a guess: English (United States) is the language of many devices outside the US). Null when none is two letters
+     */
+    public static String deviceCountry(Context c) {
+        android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager) c.getApplicationContext().getSystemService(Context.TELEPHONY_SERVICE);
+        String[] tries = {null, null, java.util.Locale.getDefault().getCountry()};
+        if (tm != null) {
+            try { tries[0] = tm.getNetworkCountryIso(); tries[1] = tm.getSimCountryIso(); }
+            catch (RuntimeException e) { Log.w(TAG, "the network's country: " + e.getClass().getSimpleName()); }
+        }
+        for (String t : tries) {
+            String cc = t == null ? "" : t.trim().toUpperCase(java.util.Locale.ROOT);
+            if (cc.matches("[A-Z]{2}")) return cc;
+        }
+        return null;
+    }
+    /** Whether a country was chosen (else the device's is used) */
     public static boolean countryChosen(Context c) { return load(c, K_COUNTRY) != null; }
-    /** Chooses the country (two capital letters); null or anything else goes back to the phone's */
+    /** Chooses the country (two capital letters); null or anything else goes back to the device's */
     public static void country(Context c, String cc) {
         try { if (cc != null && cc.matches("[A-Z]{2}")) store(c, K_COUNTRY, cc); else remove(c, K_COUNTRY); }
         catch (Exception e) { Log.w(TAG, "country: " + e.getClass().getSimpleName()); }
