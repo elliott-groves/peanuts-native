@@ -37,35 +37,35 @@
 int dm_sk_poll(void *fds, uint64_t n, int ms);                                                          // hle_net.c: eventfds, and nothing to wait on
 int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t *e, const int64_t *tv);
 
-// ---------- the switch and the table ----------
-// The game builds online play is verified on, by main's build ID (module_t.build_id, from the rewriter's fixups header): a build that reached Nextendo's
-// login, its online menu and races with other players (README.md, "Status"). PN_ONLINE=1 turns online play on for these alone; every other game, and every
-// other build of these, stays offline with a [RED] line, until it is tried with PN_ONLINE_UNVERIFIED=1 and added here.
-static const struct { const char *main, *what; } g_verified[] = {
-    {"158c0c7399aabd7bf83795c2ef3484c7", "Mario Kart 8 Deluxe 4.0.1"},
-};
-static const char *verified(const char *build) {
-    for (unsigned i = 0; i < sizeof g_verified / sizeof *g_verified; i++) if (!strcasecmp(build, g_verified[i].main)) return g_verified[i].what;
-    return NULL;
+// ---------- the switch ----------
+// Online play runs only on a game build it is verified on. Which builds those are is each game's own profile's (game.tsv online_verified, rule P5: shared code
+// names no game): the launcher sends PN_ONLINE=1 only for one of them, with PN_ONLINE_BUILD, the main build ID of the build it verified (README.md, "The
+// switches"). The host goes online only when main as it is mapped now is that build, so a game updated since the launcher looked stays offline with a [RED]
+// line; PN_ONLINE_UNVERIFIED=1 tries a build that is not verified yet. Every key here comes from the launcher alone (OnlineEnv.launcherOnly).
+static int same_build(const char *main, const char *want) {
+    size_t n = want ? strlen(want) : 0;
+    if (n < 16 || n > 64 || strspn(want, "0123456789abcdefABCDEF") != n || strlen(main) < 16) return 0;
+    size_t m = strlen(main) < n ? strlen(main) : n;   // the host's id and the launcher's may differ in length (16 to 32 bytes): their common start
+    return !strncasecmp(main, want, m);
 }
 int pn_online(void) {
     static _Atomic int v = -1;
     int x = atomic_load(&v);
     if (x < 0) {
-        const char *e = getenv("PN_ONLINE"), *coop = getenv("DM_COOP"), *any = getenv("PN_ONLINE_UNVERIFIED"), *build = dm_main_build();
+        const char *e = getenv("PN_ONLINE"), *coop = getenv("DM_COOP"), *any = getenv("PN_ONLINE_UNVERIFIED"), *build = dm_main_build(), *want_build = getenv("PN_ONLINE_BUILD");
         const char *pid = getenv("PN_NEXTENDO_PID"), *tok = getenv("PN_NEXTENDO_TOKEN");
         int want = e && e[0] == '1', account = pid && *pid && tok && *tok;   // no account, no online: the launcher sends none without one, and the host does not go on without it
         if (want && !*build) return 0;   // main is not mapped yet: ask again later (symbols are bound once every module is mapped)
-        const char *game = want ? verified(build) : NULL;
+        int game = want && same_build(build, want_build);
         int tryit = want && !game && any && any[0] == '1';
         int clash = want && coop && *coop && strcmp(coop, "off") && strcmp(coop, "0");
         x = want && account && (game || tryit) && !clash;
         if (atomic_exchange(&v, x) < 0) {   // the first caller logs
             if (want && !account) LOG("[RED] online: PN_ONLINE=1 without a Nextendo account (PN_NEXTENDO_PID, PN_NEXTENDO_TOKEN): online play stays off for this run");
             else if (clash) LOG("[RED] online: PN_ONLINE=1 and DM_COOP are both set; they replace the same socket calls, so online play stays off for this run (local wireless over IP is on)");
-            else if (want && !game && !tryit) LOG("[RED] online: PN_ONLINE=1, but online play is not verified for this game's build (main %s), so it stays offline (PN_ONLINE_UNVERIFIED=1 tries it)", build);
+            else if (want && !game && !tryit) LOG("[RED] online: PN_ONLINE=1, but this game's build (main %s) is not the verified build the launcher sent (PN_ONLINE_BUILD %s), so it stays offline (PN_ONLINE_UNVERIFIED=1 tries it)", build, want_build && *want_build ? want_build : "none");
             else if (tryit) LOG("[RED] online: PN_ONLINE_UNVERIFIED=1: online play for a build it is not verified on (main %s)", build);
-            else if (x) LOG("online: PN_ONLINE=1 for %s: the network hooks of dm/peanuts/net replace upstream's offline ones", game);
+            else if (x) LOG("online: PN_ONLINE=1 for the verified build (main %s): the network hooks of dm/peanuts/net replace upstream's offline ones", build);
         }
     }
     return x;

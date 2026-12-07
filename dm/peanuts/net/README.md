@@ -2,8 +2,9 @@
 
 Games go online on [Nextendo Network](https://nextendo.network), the community replacement for Nintendo's online
 services. Off unless `PN_ONLINE=1` is in the host's environment, which only the launcher writes, and then only for a game build it is verified
-on: `g_verified` in `pn_net.c`, by main's build ID (today Mario Kart 8 Deluxe 4.0.1). Any other game stays offline with a
-`[RED]` line until it is tried with `PN_ONLINE_UNVERIFIED=1` and added there. Off, every network call keeps
+on. Which builds those are is each game's own profile's: its `online_verified` row in `game.tsv` (today Mario Kart 8 Deluxe 4.0.1; no game is named in this
+code). The launcher sends that build's main build ID with the switch (`PN_ONLINE_BUILD`), and the host goes online only when the game's main is that build.
+Any other game or build stays offline with a `[RED]` line until it is tried with `PN_ONLINE_UNVERIFIED=1` and its profile gets the row. Off, every network call keeps
 upstream's offline answers (`dm/host/hle_net.c`, `hle_offline.c`, `hle_account.c`). Upstream's local wireless over IP (`DM_COOP`,
 `hle_coop.c`) replaces the same socket calls, so with `DM_COOP` set online play stays off for the run (a `[RED]` line says so).
 
@@ -80,6 +81,7 @@ game or a pack brings can start networking or stand in for the account. `PN_NET_
 | Key | Meaning |
 |---|---|
 | `PN_ONLINE=1` | online on, for the verified game builds |
+| `PN_ONLINE_BUILD` | with `PN_ONLINE=1`: the main build ID (16 to 32 bytes, in hex) of the verified build the launcher started; another build stays offline |
 | `PN_ONLINE_UNVERIFIED=1` | with `PN_ONLINE=1`: online on for any game, to try one that is not verified yet |
 | `PN_NET_TRACE=1` | every socket and ssl call on the game's connections, with its result and the game's call site |
 | `PN_NEXTENDO_SERVER`, `PN_NEXTENDO_NAT` | the redirect's addresses (default: Nextendo Network's) |
