@@ -1,6 +1,7 @@
 package dev.peanuts.online;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.Application;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
@@ -237,6 +238,7 @@ public final class Nextendo {
         if (ans.ended != null) return REPLACED.equals(ans.ended) || NO_BROWSER.equals(ans.ended) ? ans.ended
                 : "timeout".equals(ans.ended) ? "no answer from the browser within 5 minutes" : ans.ended;
         if (ans.error != null) return "Nextendo refused: " + ans.error;
+        awaitFront(SIGN_IN_TIMEOUT_MS);
         synchronized (TOKENS) {
             JSONObject t = form("/api/oauth/token", "grant_type=authorization_code&code=" + enc(ans.code) + "&client_id=" + enc(CLIENT_ID)
                     + "&redirect_uri=" + enc(redirect) + "&code_verifier=" + enc(verifier), "sign-in", app);
@@ -247,6 +249,25 @@ public final class Nextendo {
         }
     }
     private static final String NO_BROWSER = "no browser to sign in with: install or turn on a web browser, then sign in again";
+
+    /**
+     * Waits, up to timeoutMs, until this app's process is in front again (a visible activity), before the code is exchanged. The browser's answer arrives while
+     * the browser is in front and this app is in the background, and Android 15 cuts a background app's network: the exchange then failed ("Software caused
+     * connection abort") after the browser had said signed in (found by g0giberry on an AYN Odin 3, Android 15). Battery savers and Data Saver can do the same
+     * on older versions. The wait is on the process, not on the activity that started the sign-in: that one may be recreated meanwhile, or be resumed without
+     * focus beside another window. When the time is up, the exchange is tried anyway.
+     */
+    private static void awaitFront(long timeoutMs) throws InterruptedException {
+        long end = System.currentTimeMillis() + timeoutMs;
+        boolean said = false;
+        ActivityManager.RunningAppProcessInfo me = new ActivityManager.RunningAppProcessInfo();
+        while (true) {
+            ActivityManager.getMyMemoryState(me);
+            if (me.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE || System.currentTimeMillis() >= end) return;
+            if (!said) { Log.i(TAG, "sign-in: the browser answered; the code is exchanged once Peanuts Native is in front again"); said = true; }
+            Thread.sleep(250);
+        }
+    }
 
     // ---------- tokens (callers hold TOKENS) ----------
     /** A new access token from the refresh token, which Nextendo replaces at each use; null when there is none or Nextendo refused (an expired refresh token signs out) */

@@ -21,8 +21,9 @@ import java.util.Map;
  *
  * Only a request to /callback that carries this sign-in's state ends the wait, with its code or its error. Anything else is answered and skipped: another path
  * (a favicon), another state or none (not this sign-in's answer, so its error is not this sign-in's either), and a connection that sends nothing or breaks
- * (one connection's error, its read timeout included, is that connection's alone). The wait ends otherwise only when its time is up or when it is closed: the
- * browser could not be opened, or a new sign-in replaces this one.
+ * (one connection's error, its read timeout included, is that connection's alone). This sign-in's answer counts once it is read, even when the browser has gone
+ * before the page that answers it is written. The wait ends otherwise only when its time is up or when it is closed: the browser could not be opened, or a new
+ * sign-in replaces this one.
  */
 final class Loopback implements Closeable {
     static final int READ_TIMEOUT_MS = 10_000;
@@ -81,8 +82,10 @@ final class Loopback implements Closeable {
         if (!state.equals(p.get("state"))) { reply(s, "400 Bad Request", "<h2>Peanuts Native: not this sign-in's answer</h2>"); return null; }
         String code = p.get("code"), error = p.get("error");
         boolean ok = error == null && code != null && !code.isEmpty();
-        reply(s, "200 OK", ok ? "<h2>Peanuts Native: signed in</h2><p>You can go back to Peanuts Native now.</p>" : "<h2>Peanuts Native: sign-in not completed</h2>");
-        return ok ? new Answer(code, null, null) : new Answer(null, error != null ? error : "no code in the answer", null);
+        Answer a = ok ? new Answer(code, null, null) : new Answer(null, error != null ? error : "no code in the answer", null);
+        try { reply(s, "200 OK", ok ? "<h2>Peanuts Native: signed in</h2><p>You can go back to Peanuts Native now.</p>" : "<h2>Peanuts Native: sign-in not completed</h2>"); }
+        catch (IOException e) { /* the browser left before its page: the answer it brought still stands */ }
+        return a;
     }
 
     static Map<String, String> query(String q) {
